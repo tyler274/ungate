@@ -7,6 +7,7 @@ import {
 	DEFAULT_KEY_FIX_ENABLED,
 	type ApiStatus as ApiLifecycleStatus,
 	type LogEntry,
+	type DashboardPlacement,
 	NgrokDomain,
 	type RuntimeCommandAction,
 	type RuntimeState,
@@ -423,6 +424,7 @@ export class ExtensionController {
 			this.dashboard.sendAutoTunnelState(this.autoTunnel.isEnabled());
 			this.dashboard.sendCursorProviderState(RuntimeStateStore.read().cursorProvider.enabled);
 			void this.sendTunnelConfig();
+			this.dashboard.sendPlacementState();
 
 			return;
 		}
@@ -487,9 +489,24 @@ export class ExtensionController {
 			return;
 		}
 
+		if (message.type === 'set-dashboard-placement') {
+			void this.setDashboardPlacementByUser(message.placement);
+
+			return;
+		}
+
 		if (message.type === 'clear-logs') {
 			this.dashboard.clearLogs(message.source);
 			this.enqueueCommand('clear-logs', { logSource: message.source });
+		}
+	}
+
+	private async setDashboardPlacementByUser(placement: DashboardPlacement): Promise<void> {
+		try {
+			await this.dashboard.setPlacement(placement);
+		} catch (error: unknown) {
+			void vscode.window.showErrorMessage(`Could not change dashboard placement: ${this.formatError(error)}`);
+			this.dashboard.sendPlacementState();
 		}
 	}
 

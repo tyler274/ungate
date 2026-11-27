@@ -61,7 +61,9 @@ describe('database-requests', () => {
 			outputTokens: 20,
 			stream: false,
 			latencyMs: null,
-			error: 'boom'
+			error: 'boom',
+			cacheReadTokens: 4,
+			cacheCreationTokens: 3
 		});
 
 		expect(id).toBeGreaterThan(0);
@@ -69,6 +71,8 @@ describe('database-requests', () => {
 		expect(row?.model).toBe('claude-sonnet-4-6');
 		expect(row?.estimatedCost).toBeTypeOf('number');
 		expect(row?.error).toBe('boom');
+		expect(row?.cacheReadTokens).toBe(4);
+		expect(row?.cacheCreationTokens).toBe(3);
 	});
 
 	it('updates tokens and recalculates cost', () => {

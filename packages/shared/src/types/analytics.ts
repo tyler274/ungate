@@ -12,6 +12,8 @@ export interface AnalyticsSummary {
 	errorRequests: number;
 	totalInputTokens: number;
 	totalOutputTokens: number;
+	totalCacheReadTokens: number;
+	totalCacheCreationTokens: number;
 	periodStart: number;
 	periodEnd: number;
 	period?: Period;

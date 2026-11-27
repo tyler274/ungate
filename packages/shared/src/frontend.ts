@@ -9,6 +9,7 @@ export * from './helpers/provider-labels';
 export * from './helpers/utils';
 export * from './schemas';
 
+import type { DashboardPlacement } from './constants';
 import type { LogEntry, TunnelProvider, TunnelState } from './types';
 
 export type ExtensionToWebview =
@@ -18,6 +19,7 @@ export type ExtensionToWebview =
 	| { type: 'auto-tunnel-state'; enabled: boolean }
 	| { type: 'cursor-provider-state'; enabled: boolean }
 	| { type: 'tunnel-config'; provider: TunnelProvider; tokenSet: boolean; domain: string | null }
+	| { type: 'dashboard-placement-state'; placement: DashboardPlacement }
 	| { type: 'log'; source: 'api' | 'tunnel'; entry: LogEntry }
 	| { type: 'log-bulk'; source: 'api' | 'tunnel'; entries: LogEntry[] }
 	| { type: 'logs-cleared'; source: 'api' | 'tunnel' };
@@ -33,5 +35,6 @@ export type WebviewToExtension =
 	| { type: 'set-cursor-provider-enabled'; enabled: boolean }
 	| { type: 'set-tunnel-provider'; provider: TunnelProvider }
 	| { type: 'set-ngrok-auth-token'; token: string }
+	| { type: 'set-dashboard-placement'; placement: DashboardPlacement }
 	| { type: 'set-ngrok-domain'; domain: string | null }
 	| { type: 'clear-logs'; source: 'api' | 'tunnel' };

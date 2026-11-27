@@ -29,6 +29,7 @@ interface MockDashboard {
 	sendAutoTunnelState: ReturnType<typeof vi.fn>;
 	sendCursorProviderState: ReturnType<typeof vi.fn>;
 	sendTunnelConfig: ReturnType<typeof vi.fn>;
+	sendPlacementState: ReturnType<typeof vi.fn>;
 	show: ReturnType<typeof vi.fn>;
 }
 
@@ -153,6 +154,7 @@ vi.mock('../../src/dashboard', () => {
 			sendAutoTunnelState = vi.fn();
 			sendCursorProviderState = vi.fn();
 			sendTunnelConfig = vi.fn();
+			sendPlacementState = vi.fn();
 			pushLog = vi.fn();
 			setPort = vi.fn();
 			sendTunnelState = vi.fn();
@@ -267,6 +269,7 @@ function createController(windowId: string): {
 		sendAutoTunnelState: vi.fn(),
 		sendCursorProviderState: vi.fn(),
 		sendTunnelConfig: vi.fn(),
+		sendPlacementState: vi.fn(),
 		show: vi.fn()
 	};
 	const statusBar = {

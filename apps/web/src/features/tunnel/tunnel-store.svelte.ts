@@ -1,6 +1,8 @@
 import {
 	DEFAULT_AUTO_TUNNEL_ENABLED,
+	DEFAULT_DASHBOARD_PLACEMENT,
 	DEFAULT_KEY_FIX_ENABLED,
+	type DashboardPlacement,
 	type ExtensionToWebview,
 	type TunnelProvider,
 	type TunnelState
@@ -14,6 +16,7 @@ interface TunnelStore {
 	readonly autoTunnelEnabled: boolean;
 	readonly provider: TunnelProvider;
 	readonly tokenSet: boolean;
+	readonly dashboardPlacement: DashboardPlacement;
 	readonly ngrokDomain: string | null;
 	startTunnel(): void;
 	stopTunnel(): void;
@@ -22,6 +25,7 @@ interface TunnelStore {
 	setAutoTunnelEnabled(enabled: boolean): void;
 	setProvider(provider: TunnelProvider): void;
 	setNgrokAuthToken(token: string): void;
+	setDashboardPlacement(placement: DashboardPlacement): void;
 	setNgrokDomain(domain: string | null): void;
 }
 
@@ -32,6 +36,7 @@ let keyFixEnabled = $state(DEFAULT_KEY_FIX_ENABLED);
 let autoTunnelEnabled = $state(DEFAULT_AUTO_TUNNEL_ENABLED);
 let provider = $state<TunnelProvider>('quick');
 let tokenSet = $state(false);
+let dashboardPlacement = $state<DashboardPlacement>(DEFAULT_DASHBOARD_PLACEMENT);
 let ngrokDomain = $state<string | null>(null);
 
 function handleMessage(event: MessageEvent): void {
@@ -53,6 +58,10 @@ function handleMessage(event: MessageEvent): void {
 		provider = message.provider;
 		tokenSet = message.tokenSet;
 		ngrokDomain = message.domain;
+	}
+
+	if (message.type === 'dashboard-placement-state') {
+		dashboardPlacement = message.placement;
 	}
 }
 
@@ -87,6 +96,11 @@ function setNgrokAuthToken(token: string): void {
 	postExtensionMessage({ type: 'set-ngrok-auth-token', token });
 }
 
+function setDashboardPlacement(placement: DashboardPlacement): void {
+	dashboardPlacement = placement;
+	postExtensionMessage({ type: 'set-dashboard-placement', placement });
+}
+
 function setNgrokDomain(domain: string | null): void {
 	postExtensionMessage({ type: 'set-ngrok-domain', domain });
 }
@@ -108,6 +122,9 @@ export function getTunnelStore(): TunnelStore {
 		get tokenSet() {
 			return tokenSet;
 		},
+		get dashboardPlacement() {
+			return dashboardPlacement;
+		},
 		get ngrokDomain() {
 			return ngrokDomain;
 		},
@@ -118,6 +135,7 @@ export function getTunnelStore(): TunnelStore {
 		setAutoTunnelEnabled,
 		setProvider,
 		setNgrokAuthToken,
+		setDashboardPlacement,
 		setNgrokDomain
 	};
 

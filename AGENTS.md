@@ -15,6 +15,15 @@ Prefer OOP with classes over standalone pure functions.
 - Do not add module-level helper functions (`function foo`, `export function bar`). Exceptions: VS Code `activate` / `deactivate` entrypoints.
 - Prefer self-documenting names and structure over comments.
 
+## User settings
+
+All user-facing Ungate settings belong in the dashboard UI (`apps/web`), not in VS Code / Cursor Settings.
+
+- Add or change a setting only when it is controllable from the dashboard (Settings page / tunnel panel / related webview controls).
+- Do not introduce settings that exist only under `contributes.configuration` or that users must find in Cursor/VS Code Settings.
+- Storage may use `ExtensionContext.globalState`, the runtime state file, or the API SQLite settings — that is an implementation detail. Do not add `contributes.configuration` entries for Ungate prefs. The control surface for the user is the dashboard.
+- Commands and the status bar may mirror toggles that already exist in the dashboard; they are shortcuts, not a separate settings home.
+
 ## Monorepo (pnpm workspace)
 
 ```
@@ -122,6 +131,10 @@ Fastify v5 server, spawned by the extension as a child Node.js process. CORS is 
 **Auth (`src/auth/`):**
 - OAuth PKCE flow for Anthropic: `startLogin()` generates verifier/challenge, `completeLogin()` exchanges code for tokens. Manual `CODE#STATE` entry required (Anthropic rejects localhost redirect_uri for claude.ai OAuth).
 
+## Packaging copies
+
+`scripts/build-package/run.sh` overwrites `apps/extension/CHANGELOG.md`, `apps/extension/README.md`, and `apps/extension/LICENSE` from the repo root. Edit only the root files (`CHANGELOG.md`, `README.md`, `LICENSE`); do not change the copies under `apps/extension/`.
+
 ## apps/extension — VS Code extension
 
 User entry point. Manages the API server and tunnel lifecycle.
@@ -130,7 +143,7 @@ User entry point. Manages the API server and tunnel lifecycle.
 - `extension-controller.ts` — main controller: manages API server, tunnel, WebView dashboard, OpenAI Key Fix, heartbeat, runtime state sync
 - `api-server.ts` — start/stop Node.js API as child process. Production: `cp.spawn(runtime, ['bundle/main.cjs'])`. Dev: `cp.spawn('node', ['-r', 'source-map-support/register', 'dist/main.js'])`. Port detected from stdout via `localhost:(\d+)` regex
 - `tunnel-manager.ts` — tunnel management. The quick tunnel is a detached `cloudflared` (`DetachedCloudflared` in `detached-cloudflared.ts`): `detached: true`, `stdio: 'ignore'`, then `unref()`, so it survives an extension-host crash. Logs go to `~/.ungate/cloudflared.log` (truncated on each new start) and are followed from that file. The public URL comes from `GET http://127.0.0.1:<metricsPort>/quicktunnel`, not from stderr. `tunnel.pid` and `tunnel.metricsPort` are stored on the runtime state so the next extension host can adopt the same process when the hostname still matches. A start that never reports a URL, and a running tunnel that exits outside `stop()`, is retried after 5s, 15s, 30s, 60s, then every 120s; a log line containing `status 429` uses the 120s delay. `stop()` kills that pid. A normal shutdown of the last window still stops the tunnel (`stopBackendServices`); a crash does not. Optional `ngrok` mode runs the pinned ngrok binary with an authtoken from VS Code Secret Storage and keeps the account's dev-domain URL across restarts and port changes (or serves the optional `ngrokDomain` via `--url`). Screens every provider hostname before publishing it (see Tunnel hostname screening below). Not auto-started, only on explicit user action. Auto-restarts on port change if already running
-- `dashboard.ts` — WebView dashboard (Svelte UI). Reads `index.html` from `web/dist/`, rewrites `/assets/` to `vscode-resource:` URIs, injects `window.__PORT__`. Handshake: frontend sends `webview-ready` before extension sends initial state
+- `dashboard.ts` — WebView dashboard (Svelte UI). Opens as an editor tab by default; placement (`editor` | `panel`) is chosen on the dashboard Settings page and stored in `ExtensionContext.globalState`. Also registers a bottom-panel webview view. Reads `index.html` from `web/dist/`, rewrites `/assets/` to `vscode-resource:` URIs, injects `window.__PORT__`. Handshake: frontend sends `webview-ready` before extension sends initial state
 - `ngrok-log-line.ts` — `NgrokLogLine`, one line of real ngrok output: tunnel URL, log level, failure code and reason (see ngrok output below); `ngrok-output-lines.ts` — `NgrokOutputLines`, reassembles lines split across stream chunks
 - `ngrok-token-store.ts` — `NgrokTokenStore` over VS Code Secret Storage; a stored value that `NgrokAuthToken.normalize` rejects reads as not set
 - `tunnel-hostname-screen.ts` — `TunnelHostnameScreen` (`isAcceptable`, `redact`); word list in `tunnel-hostname-words.ts`
@@ -155,14 +168,14 @@ User entry point. Manages the API server and tunnel lifecycle.
 
 ## apps/web — Svelte Web UI
 
-Dashboard for managing providers, tunnel, settings.
+Dashboard for managing providers, tunnel, and all user-facing Ungate settings. This is the settings UI; do not rely on Cursor/VS Code Settings for Ungate options.
 
 - Svelte 5 (runes), SvelteKit-like structure
 - `src/shared/api.ts` — HTTP client to API
 - `src/shared/vscode.ts` — `acquireVsCodeApi()` singleton
 - `src/features/settings/` — settings and providers (settings-store, settings-ui-store, provider-store)
 - `src/features/auth/` — subscription accounts (account-store, AccountManager, `UsageBars.svelte` for per-account usage windows)
-- `src/features/tunnel/` — tunnel management (tunnel-store)
+- `src/features/tunnel/` — tunnel management and extension-hosted toggles (auto tunnel, key fix) via `tunnel-store`; dashboard placement lives on the Settings page and uses the same store
 - `src/features/analytics/` — request statistics (analytics-store); `insights/` — usage insights section below the token chart (insights-store follows the analytics period selector; Tokens / Accounts / Agents / Reliability tabs built with LayerChart; stat cards for cache hit rate, tokens per session, continuation rate, pool balance)
 - `src/features/logs/` — log viewer (logs-store)
 
@@ -199,6 +212,15 @@ Types, constants, Zod schemas, helpers.
 **Tunnel hostname screening:** tunnel hostnames are random words chosen by the provider (Cloudflare `word-word-word-word.trycloudflare.com`, ngrok free dev domain), not by Ungate. `TunnelHostnameScreen.isAcceptable` splits the first hostname label on `-` and compares whole lowercase tokens against the bundled list in `tunnel-hostname-words.ts` (profanity, slurs, sexual terms, insult words; no substring matching, no neutral words). A rejected hostname is never written to the log, the runtime state file, the clipboard or a notification.
 - Quick tunnel: `TunnelManager.spawnTunnel` reads the hostname from `GET /quicktunnel` and screens it before publishing. On a reject it stops that `cloudflared` by pid, stays in `starting` and requests another tunnel after `hostnameRerollDelayMs` (2 s, Cloudflare rate-limits creation with HTTP 429), at most `hostnameMaxAttempts` (5) per start, then an error state that names no hostname. The pending respawn is tied to the start `generation`, so `stop()` or a newer `start()` cancels it. Log lines from `~/.ungate/cloudflared.log` go through `TunnelHostnameScreen.redact`. Handlers of a replaced process are ignored (`this.cloudflared !== cloudflared`). A failed start or an unexpected exit is retried with backoff instead of staying on `error`; `stop()` or a newer `start()` cancels that retry too.
 - Adoption: `adoptRunningTunnel` keeps a recorded URL when the recorded pid is still that cloudflared and `GET /quicktunnel` on `tunnel.metricsPort` returns the same hostname. A mismatch or a hostname that fails the word filter kills that pid and starts fresh. `RuntimeStateStore.keepsOrphanedTunnelUrl` uses the same metrics check, so a crashed owner keeps the URL while the detached process is still serving it, and drops the URL (and the process, when the hostname is rejected or different) otherwise.
+- ngrok: the dev domain is fixed per account and cannot be rerolled. The tunnel keeps running, the state gets `warning: 'offensive-hostname'` with `url: null` (`TunnelState.warning`, `tunnel.warning` in the runtime state), ngrok's own log lines are redacted, and auto tunnel copies and announces nothing. `TunnelPanel.svelte` shows the warning with two ways out: switch to the Quick tunnel, or set a domain of your own.
+- ngrok domain: optional `ngrokDomain` in the runtime state file next to `tunnelProvider` (not a secret, default `null`), set from the tunnel panel (`set-ngrok-domain`), validated by `NgrokDomain.normalize` (bare lowercase hostname; scheme, path, port, spaces and option-like input are rejected) in the webview, in the controller and again when the state file is read, then passed as `ngrok http <port> --url https://<domain>`. Needs a paid ngrok plan. A domain the user chose is not screened.
+- ngrok output (shapes captured from ngrok 3.39.13, `ngrok http <port> --log stdout --log-format json`): stdout is JSON lines with `lvl` `info` / `warn` / `eror` / `crit`; stderr is plain `ERROR:  ...` text even in JSON mode; a rejected authtoken exits with code 1 a few seconds after start. ngrok's error text links to its own site (`https://dashboard.ngrok.com/...`), so `NgrokLogLine` takes the tunnel URL only from the `url` field of the `started tunnel` event (https, never an `ngrok.com` or `ngrok-agent.com` host) and never from free text. A non-zero exit after ngrok explained itself becomes `status: 'error'` with `ngrok: <reason> (ERR_NGROK_<n>)`, whether the tunnel was still starting or already running.
+- ngrok authtoken: handed to the child in the `NGROK_AUTHTOKEN` environment variable, never in argv (argv is readable by every local user). `NgrokAuthToken.normalize` rejects input that cannot be a token (URL, hostname, whitespace, under 16 characters) in the webview, on save and on read, because the tunnel base URL Ungate copies to the clipboard is easy to paste into that field.
+- Limits: a word list catches offensive words, not offensive combinations of harmless words; the Restart button remains the manual reroll for a Cloudflare URL.
+
+**Tunnel hostname screening:** tunnel hostnames are random words chosen by the provider (Cloudflare `word-word-word-word.trycloudflare.com`, ngrok free dev domain), not by Ungate. `TunnelHostnameScreen.isAcceptable` splits the first hostname label on `-` and compares whole lowercase tokens against the bundled list in `tunnel-hostname-words.ts` (profanity, slurs, sexual terms, insult words; no substring matching, no neutral words). A rejected hostname is never written to the log, the runtime state file, the clipboard or a notification.
+- Quick tunnel: `TunnelManager.spawnTunnel` screens the `url` event before publishing. On a reject it stops that `cloudflared`, stays in `starting` and requests another tunnel after `hostnameRerollDelayMs` (2 s, Cloudflare rate-limits creation with HTTP 429), at most `hostnameMaxAttempts` (5) per start, then an error state that names no hostname. The pending respawn is tied to the start `generation`, so `stop()` or a newer `start()` cancels it. Every stderr line goes through `TunnelHostnameScreen.redact`, which screens any provider hostname found in the line, so it does not depend on whether `url` or `stderr` fires first. Handlers of a replaced process are ignored (`this.tunnel !== t`).
+- Adoption: `adoptRunningTunnel` refuses a recorded URL that fails the screen, kills that process and starts fresh; `RuntimeStateStore.reconcileOrphanedTunnel` likewise drops such a URL and terminates the orphaned `cloudflared` instead of keeping it.
 - ngrok: the dev domain is fixed per account and cannot be rerolled. The tunnel keeps running, the state gets `warning: 'offensive-hostname'` with `url: null` (`TunnelState.warning`, `tunnel.warning` in the runtime state), ngrok's own log lines are redacted, and auto tunnel copies and announces nothing. `TunnelPanel.svelte` shows the warning with two ways out: switch to the Quick tunnel, or set a domain of your own.
 - ngrok domain: optional `ngrokDomain` in the runtime state file next to `tunnelProvider` (not a secret, default `null`), set from the tunnel panel (`set-ngrok-domain`), validated by `NgrokDomain.normalize` (bare lowercase hostname; scheme, path, port, spaces and option-like input are rejected) in the webview, in the controller and again when the state file is read, then passed as `ngrok http <port> --url https://<domain>`. Needs a paid ngrok plan. A domain the user chose is not screened.
 - ngrok output (shapes captured from ngrok 3.39.13, `ngrok http <port> --log stdout --log-format json`): stdout is JSON lines with `lvl` `info` / `warn` / `eror` / `crit`; stderr is plain `ERROR:  ...` text even in JSON mode; a rejected authtoken exits with code 1 a few seconds after start. ngrok's error text links to its own site (`https://dashboard.ngrok.com/...`), so `NgrokLogLine` takes the tunnel URL only from the `url` field of the `started tunnel` event (https, never an `ngrok.com` or `ngrok-agent.com` host) and never from free text. A non-zero exit after ngrok explained itself becomes `status: 'error'` with `ngrok: <reason> (ERR_NGROK_<n>)`, whether the tunnel was still starting or already running.
