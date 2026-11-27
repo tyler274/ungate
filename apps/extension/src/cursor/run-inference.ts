@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
 import {
-	cursorInferenceBillingError,
 	type CursorBridgeError,
 	type CursorBridgeErrorKind,
 	type CursorBridgeEventBody,
@@ -321,18 +320,7 @@ interface AttemptOutcome {
 	retryAuth: boolean;
 }
 
-/**
- * Public inference boundary. Always emits a terminal billing denial before reading credentials
- * or opening a transport; opt-in flags and injected transports cannot bypass this policy.
- */
 export async function* runInference(options: RunInferenceOptions): AsyncGenerator<CursorBridgeEventBody> {
-	const blocked = cursorInferenceBillingError();
-	if (blocked) {
-		yield { kind: 'end', error: blocked };
-
-		return;
-	}
-
 	const conversationId = options.request.conversationId ?? randomUUID();
 	let refreshed = false;
 

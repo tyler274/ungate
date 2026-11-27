@@ -3,19 +3,23 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { localApiBaseUrl } from '@ungate/shared';
-import { bin, use, Tunnel } from 'cloudflared';
+import { localApiBaseUrl, NgrokDomain } from '@ungate/shared';
+import { bin, use } from 'cloudflared';
 
+import { DetachedCloudflared, type DetachedCloudflaredListener } from './detached-cloudflared';
+import { NgrokLogLine, type NgrokFailure } from './ngrok-log-line';
+import { NgrokOutputLines } from './ngrok-output-lines';
 import { NgrokTokenStore, UnavailableNgrokSecrets } from './ngrok-token-store';
-import { NgrokUrl } from './ngrok-url';
 import { CloudflaredProcess, RuntimeStateStore } from './runtime-state';
 import { config } from './runtime-state/config';
+import { TunnelHostnameScreen } from './tunnel-hostname-screen';
 import { CLOUDFLARED_VERSION, CloudflaredInstaller } from './utils/cloudflared-installer';
 import { NGROK_VERSION, NgrokInstaller } from './utils/ngrok-installer';
 
 import type { LogEntry, TunnelState } from '@ungate/shared/frontend';
 
 const CLOUDFLARED_BIN_DIR = path.join(os.homedir(), '.ungate', 'bin');
+const QUICK_TUNNEL_API_URL = 'https://api.trycloudflare.com';
 
 interface NgrokProcess {
 	stdout: NodeJS.ReadableStream | null;
@@ -26,12 +30,20 @@ interface NgrokProcess {
 }
 
 export class TunnelManager {
-	private tunnel: Tunnel | null = null;
+	private cloudflared: DetachedCloudflared | null = null;
+	private cloudflaredBinaryPath: string | null = null;
 	private ngrok: NgrokProcess | null = null;
+	private ngrokFailure: NgrokFailure | null = null;
 	private adoptedPid: number | null = null;
 	private state: TunnelState = { status: 'stopped', url: null, error: null };
 	private readonly windowId: string;
 	private autoStopTimer: NodeJS.Timeout | null = null;
+	private hostnameRerollTimer: NodeJS.Timeout | null = null;
+	private retryTimer: NodeJS.Timeout | null = null;
+	private quickTunnelPort: number | null = null;
+	private retryAttempt = 0;
+	private attemptSaw429 = false;
+	private attemptLogLine: string | null = null;
 	/** Bumped by every start and stop; a start resuming after an await quits once it is stale. */
 	private generation = 0;
 
@@ -50,13 +62,23 @@ export class TunnelManager {
 	}
 
 	async start(port: number): Promise<void> {
-		const generation = ++this.generation;
-
 		if (this.state.status === 'running') {
 			return;
 		}
 
-		if (this.adoptRunningTunnel(port)) {
+		const generation = ++this.generation;
+
+		this.retryAttempt = 0;
+		this.quickTunnelPort = port;
+		this.clearRetryTimer();
+
+		const adopted = await this.adoptRunningTunnel(port, generation);
+
+		if (adopted) {
+			return;
+		}
+
+		if (generation !== this.generation) {
 			return;
 		}
 
@@ -72,13 +94,14 @@ export class TunnelManager {
 
 		this.setState({ status: 'starting', url: null, error: null });
 
-		await this.ensureBinary(generation);
+		const binaryPath = await this.ensureBinary(generation);
 
-		if (generation !== this.generation || this.state.status === 'error') {
+		if (!binaryPath || generation !== this.generation || this.state.status === 'error') {
 			return;
 		}
 
-		this.spawnTunnel(port);
+		this.cloudflaredBinaryPath = binaryPath;
+		await this.spawnTunnel(port, generation, 1);
 		this.scheduleAutoStop();
 	}
 
@@ -95,9 +118,16 @@ export class TunnelManager {
 	}
 
 	private stopProcesses(): void {
-		if (this.tunnel) {
-			this.tunnel.stop();
-			this.tunnel = null;
+		if (this.hostnameRerollTimer) {
+			clearTimeout(this.hostnameRerollTimer);
+			this.hostnameRerollTimer = null;
+		}
+
+		this.clearRetryTimer();
+
+		if (this.cloudflared) {
+			this.cloudflared.stop();
+			this.cloudflared = null;
 		}
 
 		if (this.ngrok) {
@@ -109,23 +139,73 @@ export class TunnelManager {
 	}
 
 	/**
-	 * A cloudflared process is already proxying this port and the shared state
-	 * still has its public URL. Reuse that URL instead of requesting a new quick tunnel.
+	 * A detached cloudflared is already proxying this port. Reuse it when its pid is still that
+	 * process and /quicktunnel on the recorded metrics port returns the same hostname. A mismatch
+	 * or a rejected hostname retires that pid so the caller can request a new tunnel.
 	 */
-	private adoptRunningTunnel(port: number): boolean {
-		const serving = CloudflaredProcess.findServing(port);
-		const recordedUrl = RuntimeStateStore.read().tunnel?.url ?? null;
+	private async adoptRunningTunnel(port: number, generation: number): Promise<boolean> {
+		const recorded = RuntimeStateStore.read().tunnel;
+		const recordedUrl = recorded?.url ?? null;
+		const pid = recorded?.pid ?? null;
+		const metricsPort = recorded?.metricsPort ?? null;
 
-		if (!serving || !recordedUrl) {
+		if (!recordedUrl || pid == null || metricsPort == null) {
 			return false;
 		}
 
-		this.adoptedPid = serving.pid;
+		if (!CloudflaredProcess.isRunningCommand(pid, port)) {
+			return false;
+		}
+
+		this.adoptedPid = pid;
+		const probe = new DetachedCloudflared(this.noopListener());
+		const reported = await probe.readQuickTunnelHostname(metricsPort, config.tunnelManager.quickTunnelAdoptAttempts);
+
+		if (generation !== this.generation) {
+			return false;
+		}
+
+		if (!reported || !probe.hostnameMatches(recordedUrl, reported)) {
+			if (!reported) {
+				this.adoptedPid = null;
+			}
+
+			return false;
+		}
+
+		if (!TunnelHostnameScreen.isAcceptable(recordedUrl)) {
+			this.onLog({
+				timestamp: Date.now(),
+				level: 'warn',
+				message: 'Running tunnel hostname rejected by the word filter, replacing it with a new tunnel'
+			});
+
+			return false;
+		}
+
+		this.adoptedPid = null;
+		const cloudflared = this.openCloudflared(port, generation, 1);
+		cloudflared.attach({
+			pid,
+			metricsPort,
+			originPort: port,
+			logPath: config.paths.cloudflaredLogPath
+		});
+		this.cloudflared = cloudflared;
+		this.retryAttempt = 0;
 		this.onLog({ timestamp: Date.now(), level: 'info', message: `Tunnel URL: ${recordedUrl}` });
 		this.setState({ status: 'running', url: recordedUrl, error: null });
 		this.scheduleAutoStop();
 
 		return true;
+	}
+
+	private noopListener(): DetachedCloudflaredListener {
+		return {
+			onLog() {},
+			onUrl() {},
+			onExit() {}
+		};
 	}
 
 	private stopAdoptedProcess(): void {
@@ -147,9 +227,9 @@ export class TunnelManager {
 		await this.start(port);
 	}
 
-	private async ensureBinary(generation: number): Promise<void> {
+	private async ensureBinary(generation: number): Promise<string | null> {
 		if (fs.existsSync(bin)) {
-			return;
+			return bin;
 		}
 
 		const userBinPath = this.resolveUserBinaryPath();
@@ -157,7 +237,7 @@ export class TunnelManager {
 		if (userBinPath) {
 			use(userBinPath);
 
-			return;
+			return userBinPath;
 		}
 
 		this.setState({ status: 'installing', url: null, error: null });
@@ -167,18 +247,22 @@ export class TunnelManager {
 			const installedPath = await CloudflaredInstaller.install(this.getCloudflaredBinPath());
 
 			use(installedPath);
-			if (generation !== this.generation) return;
+			if (generation !== this.generation) return null;
 			this.onLog({
 				timestamp: Date.now(),
 				level: 'info',
 				message: `cloudflared ${CLOUDFLARED_VERSION} installed and checksum-verified`
 			});
 			this.setState({ status: 'starting', url: null, error: null });
+
+			return installedPath;
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			this.onLog({ timestamp: Date.now(), level: 'error', message: `Failed to install cloudflared: ${message}` });
-			if (generation !== this.generation) return;
+			if (generation !== this.generation) return null;
 			this.setState({ status: 'error', url: null, error: `Install failed: ${message}` });
+
+			return null;
 		}
 	}
 
@@ -253,19 +337,26 @@ export class TunnelManager {
 			return;
 		}
 
-		const child = cp.spawn(binaryPath, ['http', String(port), '--authtoken', token, '--log', 'stdout', '--log-format', 'json'], {
-			stdio: ['ignore', 'pipe', 'pipe']
+		const domain = NgrokDomain.normalize(RuntimeStateStore.read().ngrokDomain);
+		const domainArgs = domain ? ['--url', `https://${domain}`] : [];
+		const hostnameIsAssigned = domain === null;
+		const child = cp.spawn(binaryPath, ['http', String(port), ...domainArgs, '--log', 'stdout', '--log-format', 'json'], {
+			stdio: ['ignore', 'pipe', 'pipe'],
+			env: { ...process.env, NGROK_AUTHTOKEN: token }
 		});
+		const stdoutLines = new NgrokOutputLines();
+		const stderrLines = new NgrokOutputLines();
 		this.ngrok = child;
+		this.ngrokFailure = null;
 		this.scheduleAutoStop();
 
 		child.stdout?.on('data', (chunk: Buffer) => {
 			if (this.ngrok !== child) return;
-			this.consumeNgrokOutput(chunk.toString('utf8'));
+			this.consumeNgrokLines(stdoutLines.push(chunk.toString('utf8')), hostnameIsAssigned);
 		});
 		child.stderr?.on('data', (chunk: Buffer) => {
 			if (this.ngrok !== child) return;
-			this.consumeNgrokOutput(chunk.toString('utf8'));
+			this.consumeNgrokLines(stderrLines.push(chunk.toString('utf8')), hostnameIsAssigned);
 		});
 		child.on('error', (err) => {
 			if (this.ngrok !== child) return;
@@ -274,31 +365,87 @@ export class TunnelManager {
 		});
 		child.on('exit', (code, signal) => {
 			if (this.ngrok !== child) return;
+			this.consumeNgrokLines([...stdoutLines.flush(), ...stderrLines.flush()], hostnameIsAssigned);
 			this.onLog({ timestamp: Date.now(), level: 'warn', message: `Tunnel exited code=${code} signal=${signal}` });
 
 			if (this.state.status !== 'stopped') {
-				const failed = this.state.status === 'starting';
-				this.setState(
-					failed
-						? { status: 'error', url: null, error: `Process exited before tunnel was ready (code=${code})` }
-						: { status: 'stopped', url: null, error: null }
-				);
+				this.setState(this.ngrokExitState(code, hostnameIsAssigned));
 			}
 
 			this.ngrok = null;
 		});
 	}
 
-	private consumeNgrokOutput(output: string): void {
-		for (const line of output.split('\n').filter((entry) => entry.trim())) {
-			this.onLog({ timestamp: Date.now(), level: 'info', message: line });
+	/** ngrok explains a failed exit in its own output; that reason is what the user needs to see. */
+	private ngrokExitState(code: number | null, hostnameIsAssigned: boolean): TunnelState {
+		const failure = this.ngrokFailure;
 
-			const url = NgrokUrl.read(line);
+		if (failure && code !== 0) {
+			const reason = failure.message ?? `ngrok exited (code=${code})`;
+			const described = failure.code ? `${reason} (${failure.code})` : reason;
+			const error = `ngrok: ${hostnameIsAssigned ? TunnelHostnameScreen.redact(described) : described}`;
 
-			if (url && this.state.url !== url) {
-				this.onLog({ timestamp: Date.now(), level: 'info', message: `Tunnel URL: ${url}` });
-				this.setState({ status: 'running', url, error: null });
+			return { status: 'error', url: null, error };
+		}
+
+		if (this.state.status === 'starting') {
+			return { status: 'error', url: null, error: `Process exited before tunnel was ready (code=${code})` };
+		}
+
+		return { status: 'stopped', url: null, error: null };
+	}
+
+	private rememberNgrokFailure(next: NgrokFailure): void {
+		const current = this.ngrokFailure;
+
+		if (!current || (next.code && next.message)) {
+			this.ngrokFailure = next;
+
+			return;
+		}
+
+		this.ngrokFailure = { code: current.code ?? next.code, message: current.message ?? next.message };
+	}
+
+	/**
+	 * An ngrok dev domain is fixed per account and cannot be rerolled, so a rejected one keeps
+	 * serving, but its URL is withheld: the state carries a warning instead of the URL and the
+	 * log shows it redacted. A domain the user typed in is theirs to choose and is not screened.
+	 */
+	private consumeNgrokLines(lines: string[], hostnameIsAssigned: boolean): void {
+		for (const line of lines) {
+			const parsed = new NgrokLogLine(line);
+			const message = hostnameIsAssigned ? TunnelHostnameScreen.redact(line) : line;
+			this.onLog({ timestamp: Date.now(), level: parsed.level, message });
+
+			if (parsed.failure) {
+				this.rememberNgrokFailure(parsed.failure);
 			}
+
+			const url = parsed.tunnelUrl;
+
+			if (!url || this.state.url === url) {
+				continue;
+			}
+
+			if (hostnameIsAssigned && !TunnelHostnameScreen.isAcceptable(url)) {
+				if (this.state.warning === 'offensive-hostname') {
+					continue;
+				}
+
+				this.onLog({
+					timestamp: Date.now(),
+					level: 'warn',
+					message:
+						'Tunnel is running, but the hostname ngrok assigned was rejected by the word filter. It is hidden and will not be stored, copied or announced. Switch to the Quick tunnel or set your own ngrok domain.'
+				});
+				this.setState({ status: 'running', url: null, error: null, warning: 'offensive-hostname' });
+
+				continue;
+			}
+
+			this.onLog({ timestamp: Date.now(), level: 'info', message: `Tunnel URL: ${url}` });
+			this.setState({ status: 'running', url, error: null });
 		}
 	}
 
@@ -333,56 +480,219 @@ export class TunnelManager {
 		}
 	}
 
-	private spawnTunnel(port: number): void {
-		const t = Tunnel.quick(localApiBaseUrl(port), {
-			'--config': this.getCloudflaredConfigArg(),
-			'--edge-ip-version': '4'
-		});
-		this.tunnel = t;
+	/**
+	 * The quick-tunnel hostname from /quicktunnel is screened before anything is published.
+	 * A rejected hostname never reaches the log or the state; its process is stopped and another
+	 * tunnel is requested. A process that exits is retried with backoff, cancelled by generation.
+	 */
+	private async spawnTunnel(port: number, generation: number, attempt: number): Promise<void> {
+		const binaryPath = this.cloudflaredBinaryPath;
 
-		t.on('url', (url) => {
-			this.onLog({ timestamp: Date.now(), level: 'info', message: `Tunnel URL: ${url}` });
-			this.setState({ status: 'running', url, error: null });
-			this.scheduleAutoStop();
-		});
+		if (!binaryPath || generation !== this.generation) {
+			return;
+		}
 
-		t.on('stderr', (data) => {
-			const lines = data.split('\n').filter((line) => line.trim());
+		const cloudflared = this.openCloudflared(port, generation, attempt);
+		this.cloudflared = cloudflared;
+		this.attemptSaw429 = false;
+		this.attemptLogLine = null;
 
-			for (const line of lines) {
-				this.onLog({ timestamp: Date.now(), level: 'info', message: line });
+		try {
+			await cloudflared.start({
+				binaryPath,
+				origin: localApiBaseUrl(port),
+				originPort: port,
+				configArg: this.getCloudflaredConfigArg(),
+				logPath: config.paths.cloudflaredLogPath
+			});
+		} catch (error) {
+			if (this.cloudflared !== cloudflared) {
+				cloudflared.stop();
+
+				return;
+			}
+
+			this.cloudflared = null;
+			const message = error instanceof Error ? error.message : String(error);
+			this.scheduleRetry(generation, message);
+
+			return;
+		}
+
+		if (generation !== this.generation || this.cloudflared !== cloudflared) {
+			cloudflared.stop();
+
+			if (this.cloudflared === cloudflared) {
+				this.cloudflared = null;
+			}
+
+			return;
+		}
+
+		this.setState({ ...this.state });
+	}
+
+	private openCloudflared(port: number, generation: number, attempt: number): DetachedCloudflared {
+		const cloudflared = new DetachedCloudflared({
+			onLog: (line) => {
+				this.handleCloudflaredLog(cloudflared, line);
+			},
+			onUrl: (url) => {
+				this.handleCloudflaredUrl(cloudflared, port, generation, attempt, url);
+			},
+			onExit: (exit) => {
+				this.handleCloudflaredExit(cloudflared, generation, exit.reason);
 			}
 		});
 
-		t.on('error', (err) => {
-			const message = err.message;
-			this.onLog({ timestamp: Date.now(), level: 'error', message: `Tunnel error: ${message}` });
-			this.setState({ status: 'error', url: null, error: message });
+		return cloudflared;
+	}
+
+	private handleCloudflaredLog(cloudflared: DetachedCloudflared, line: string): void {
+		if (this.cloudflared !== cloudflared) {
+			return;
+		}
+
+		this.attemptLogLine = line;
+
+		if (line.includes('status 429')) {
+			this.attemptSaw429 = true;
+		}
+
+		this.onLog({ timestamp: Date.now(), level: 'info', message: TunnelHostnameScreen.redact(line) });
+	}
+
+	private handleCloudflaredUrl(
+		cloudflared: DetachedCloudflared,
+		port: number,
+		generation: number,
+		attempt: number,
+		url: string
+	): void {
+		if (this.cloudflared !== cloudflared || url === QUICK_TUNNEL_API_URL) {
+			return;
+		}
+
+		if (!TunnelHostnameScreen.isAcceptable(url)) {
+			this.cloudflared = null;
+			cloudflared.stop();
+			this.rerollQuickTunnel(port, generation, attempt);
+
+			return;
+		}
+
+		this.retryAttempt = 0;
+		this.attemptSaw429 = false;
+		this.attemptLogLine = null;
+		this.onLog({ timestamp: Date.now(), level: 'info', message: `Tunnel URL: ${url}` });
+		this.setState({ status: 'running', url, error: null });
+		this.scheduleAutoStop();
+	}
+
+	private handleCloudflaredExit(cloudflared: DetachedCloudflared, generation: number, reason: string): void {
+		if (this.cloudflared !== cloudflared) {
+			return;
+		}
+
+		this.cloudflared = null;
+		const detail = this.attemptLogLine ?? reason;
+		this.onLog({
+			timestamp: Date.now(),
+			level: 'warn',
+			message: `Tunnel exited: ${TunnelHostnameScreen.redact(detail)}`
 		});
 
-		t.on('exit', (code, signal) => {
-			this.onLog({ timestamp: Date.now(), level: 'warn', message: `Tunnel exited code=${code} signal=${signal}` });
+		if (this.state.status === 'stopped') {
+			return;
+		}
 
-			const wasStarting = this.state.status === 'starting';
+		this.scheduleRetry(generation, detail);
+	}
 
-			if (this.state.status !== 'stopped') {
-				let next: TunnelState;
+	private scheduleRetry(generation: number, reason: string): void {
+		if (generation !== this.generation) {
+			return;
+		}
 
-				if (wasStarting) {
-					next = {
-						status: 'error',
-						url: null,
-						error: `Process exited before tunnel was ready (code=${code})`
-					};
-				} else {
-					next = { status: 'stopped', url: null, error: null };
-				}
+		const port = this.quickTunnelPort;
 
-				this.setState(next);
+		if (port == null) {
+			return;
+		}
+
+		this.clearRetryTimer();
+		this.retryAttempt += 1;
+		const delay = this.retryDelay(this.retryAttempt, this.attemptSaw429);
+		const shown = TunnelHostnameScreen.redact(reason);
+		const error = `Attempt ${this.retryAttempt} failed: ${shown}`;
+		this.onLog({
+			timestamp: Date.now(),
+			level: 'warn',
+			message: `${error}. Retrying in ${Math.round(delay / 1000)}s.`
+		});
+		this.setState({ status: 'error', url: null, error });
+		this.retryTimer = setTimeout(() => {
+			this.retryTimer = null;
+
+			if (generation !== this.generation) {
+				return;
 			}
 
-			this.tunnel = null;
+			this.setState({ status: 'starting', url: null, error });
+			void this.spawnTunnel(port, generation, 1);
+		}, delay);
+	}
+
+	private retryDelay(attempt: number, rateLimited: boolean): number {
+		const { startRetryDelaysMs, startRetryLongDelayMs } = config.tunnelManager;
+
+		if (rateLimited) {
+			return startRetryLongDelayMs;
+		}
+
+		const index = attempt - 1;
+
+		if (index >= 0 && index < startRetryDelaysMs.length) {
+			return startRetryDelaysMs[index];
+		}
+
+		return startRetryLongDelayMs;
+	}
+
+	private clearRetryTimer(): void {
+		if (!this.retryTimer) {
+			return;
+		}
+
+		clearTimeout(this.retryTimer);
+		this.retryTimer = null;
+	}
+
+	private rerollQuickTunnel(port: number, generation: number, attempt: number): void {
+		const { hostnameMaxAttempts, hostnameRerollDelayMs } = config.tunnelManager;
+
+		if (attempt >= hostnameMaxAttempts) {
+			const error = `Cloudflare assigned a hostname rejected by the word filter ${hostnameMaxAttempts} times in a row. Start the tunnel again to retry.`;
+			this.onLog({ timestamp: Date.now(), level: 'error', message: error });
+			this.setState({ status: 'error', url: null, error });
+
+			return;
+		}
+
+		const nextAttempt = attempt + 1;
+		this.onLog({
+			timestamp: Date.now(),
+			level: 'warn',
+			message: `Tunnel hostname rejected by the word filter, requesting another (attempt ${nextAttempt} of ${hostnameMaxAttempts})`
 		});
+
+		this.hostnameRerollTimer = setTimeout(() => {
+			this.hostnameRerollTimer = null;
+
+			if (generation !== this.generation) return;
+
+			void this.spawnTunnel(port, generation, nextAttempt);
+		}, hostnameRerollDelayMs);
 	}
 
 	private setState(next: TunnelState): void {
@@ -396,7 +706,10 @@ export class TunnelManager {
 			current.tunnel.url = next.url;
 			current.tunnel.lastSeenAt = Date.now();
 			current.tunnel.lastError = next.error;
+			current.tunnel.warning = next.warning ?? null;
 			current.tunnel.ownerWindowId = this.windowId;
+			current.tunnel.pid = this.cloudflared?.getPid() ?? null;
+			current.tunnel.metricsPort = this.cloudflared?.getMetricsPort() ?? null;
 
 			return current;
 		});

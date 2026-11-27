@@ -2,6 +2,8 @@ export * from './types';
 export * from './constants';
 export * from './guards';
 export * from './helpers/model-provider';
+export * from './helpers/ngrok-auth-token';
+export * from './helpers/ngrok-domain';
 export * from './helpers/claude-cli';
 export * from './helpers/provider-labels';
 export * from './helpers/utils';
@@ -15,7 +17,7 @@ export type ExtensionToWebview =
 	| { type: 'key-fix-state'; enabled: boolean }
 	| { type: 'auto-tunnel-state'; enabled: boolean }
 	| { type: 'cursor-provider-state'; enabled: boolean }
-	| { type: 'tunnel-config'; provider: TunnelProvider; tokenSet: boolean }
+	| { type: 'tunnel-config'; provider: TunnelProvider; tokenSet: boolean; domain: string | null }
 	| { type: 'log'; source: 'api' | 'tunnel'; entry: LogEntry }
 	| { type: 'log-bulk'; source: 'api' | 'tunnel'; entries: LogEntry[] }
 	| { type: 'logs-cleared'; source: 'api' | 'tunnel' };
@@ -31,4 +33,5 @@ export type WebviewToExtension =
 	| { type: 'set-cursor-provider-enabled'; enabled: boolean }
 	| { type: 'set-tunnel-provider'; provider: TunnelProvider }
 	| { type: 'set-ngrok-auth-token'; token: string }
+	| { type: 'set-ngrok-domain'; domain: string | null }
 	| { type: 'clear-logs'; source: 'api' | 'tunnel' };

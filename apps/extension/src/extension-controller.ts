@@ -7,6 +7,7 @@ import {
 	DEFAULT_KEY_FIX_ENABLED,
 	type ApiStatus as ApiLifecycleStatus,
 	type LogEntry,
+	NgrokDomain,
 	type RuntimeCommandAction,
 	type RuntimeState,
 	type TunnelState
@@ -114,7 +115,7 @@ export class ExtensionController {
 				this.dashboard.sendTunnelState(state);
 				this.updateStatusBar();
 
-				if (state.status === 'running' && state.url) {
+				if (state.status === 'running' && state.url && !state.warning) {
 					void this.autoTunnel.onTunnelUrl(state.url).catch((error: unknown) => {
 						this.log(`[auto-tunnel] announce failed: ${this.formatError(error)}`);
 					});
@@ -391,6 +392,14 @@ export class ExtensionController {
 	private async copyTunnelUrlFromCommand(): Promise<void> {
 		const url = this.getTunnelApiUrl();
 
+		if (!url && this.currentTunnelState.warning === 'offensive-hostname') {
+			void vscode.window.showWarningMessage(
+				'The tunnel hostname was rejected by the word filter and is hidden. Open the Ungate dashboard for the options.'
+			);
+
+			return;
+		}
+
 		if (!url) {
 			void vscode.window.showWarningMessage('No tunnel URL yet. Start the tunnel from the menu or dashboard.');
 
@@ -432,6 +441,12 @@ export class ExtensionController {
 
 		if (message.type === 'set-ngrok-auth-token') {
 			void this.setNgrokAuthTokenByUser(message.token);
+
+			return;
+		}
+
+		if (message.type === 'set-ngrok-domain') {
+			void this.setNgrokDomainByUser(message.domain);
 
 			return;
 		}
@@ -535,7 +550,7 @@ export class ExtensionController {
 	}
 
 	private async sendTunnelConfig(runtimeState: RuntimeState = RuntimeStateStore.read()): Promise<void> {
-		this.dashboard.sendTunnelConfig(runtimeState.tunnelProvider, await this.ngrokToken.isSet());
+		this.dashboard.sendTunnelConfig(runtimeState.tunnelProvider, await this.ngrokToken.isSet(), runtimeState.ngrokDomain);
 	}
 
 	private async setTunnelProviderByUser(provider: RuntimeState['tunnelProvider']): Promise<void> {
@@ -547,6 +562,31 @@ export class ExtensionController {
 			});
 		} catch (error: unknown) {
 			void vscode.window.showErrorMessage(`Could not change the tunnel provider: ${this.formatError(error)}`);
+		}
+
+		await this.sendTunnelConfig();
+	}
+
+	private async setNgrokDomainByUser(domain: string | null): Promise<void> {
+		const normalized = domain === null ? null : NgrokDomain.normalize(domain);
+
+		if (domain !== null && normalized === null) {
+			void vscode.window.showErrorMessage(
+				'The ngrok domain must be a hostname such as api.example.com, without https:// or a path.'
+			);
+			await this.sendTunnelConfig();
+
+			return;
+		}
+
+		try {
+			await RuntimeStateStore.mutate((current) => {
+				current.ngrokDomain = normalized;
+
+				return current;
+			});
+		} catch (error: unknown) {
+			void vscode.window.showErrorMessage(`Could not save the ngrok domain: ${this.formatError(error)}`);
 		}
 
 		await this.sendTunnelConfig();
@@ -664,7 +704,8 @@ export class ExtensionController {
 		this.currentTunnelState = {
 			status: runtimeState.tunnel.status,
 			url: runtimeState.tunnel.url,
-			error: runtimeState.tunnel.lastError
+			error: runtimeState.tunnel.lastError,
+			warning: runtimeState.tunnel.warning
 		};
 		this.dashboard.setPort(this.currentPort);
 		this.dashboard.sendTunnelState(this.currentTunnelState);

@@ -23,7 +23,10 @@ export class TestHelper {
 				url: null,
 				lastError: null,
 				ownerWindowId: null,
-				lastSeenAt: 0
+				lastSeenAt: 0,
+				warning: null,
+				pid: null,
+				metricsPort: null
 			},
 			keyFix: {
 				enabled: DEFAULT_KEY_FIX_ENABLED
@@ -36,6 +39,7 @@ export class TestHelper {
 				enabled: false
 			},
 			tunnelProvider: 'quick',
+			ngrokDomain: null,
 			clients,
 			commands: []
 		};

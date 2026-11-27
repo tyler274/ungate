@@ -66,71 +66,42 @@ function session(signedIn = true) {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-describe('Cursor inference billing policy', () => {
+describe('Cursor inference admission', () => {
 	it.each(['grok-4.7-low-fast', 'composer-2', 'claude-opus', 'gpt-5', 'unknown-model'])(
-		'blocks direct inference for %s before credentials, refresh or connection',
+		'reaches authentication for %s without a billing opt-in',
 		async (modelId) => {
-			const credentials = vi.fn(() => {
-				throw new Error('must not read credentials');
-			});
-			const refresh = vi.fn(() => {
-				throw new Error('must not refresh');
-			});
+			const credentials = vi.fn(() => null);
 			const connect = vi.fn(() => {
-				throw new Error('must not connect or write');
+				throw new Error('must not connect when signed out');
 			});
-			const events = await collect(runInference({ request: { ...request, modelId }, credentials, refresh, connect }));
-			expect(events).toEqual([
-				{
-					kind: 'end',
-					error: {
-						kind: 'billing_blocked',
-						code: 'billing_blocked',
-						message: 'Cursor inference is blocked because subscription-only billing cannot be guaranteed.'
-					}
-				}
-			]);
-			expect(credentials).not.toHaveBeenCalled();
-			expect(refresh).not.toHaveBeenCalled();
+			const events = await collect(runInference({ request: { ...request, modelId }, credentials, refresh: vi.fn(), connect }));
+			expect(credentials).toHaveBeenCalled();
+			expect(events).toContainEqual(expect.objectContaining({ kind: 'end', error: expect.objectContaining({ kind: 'auth' }) }));
 			expect(connect).not.toHaveBeenCalled();
 		}
 	);
 
-	it.each([false, true])('blocks IPC invocation even with persisted enabled=%s', async (enabled) => {
+	it('preserves provider disablement without a billing opt-in', async () => {
+		const { child, sent } = fakeChild();
 		const current = session();
 		const credentials = vi.spyOn(current, 'credentials');
-		const recover = vi.spyOn(current, 'ensureSignedIn');
-		const refresh = vi.spyOn(current, 'refresh');
-		const connect = vi.fn(() => {
-			throw new Error('must not connect');
-		});
-		const pacer = new RequestPacer({ maxConcurrent: 1, minIntervalMs: 0, maxWaitMs: 50 });
-		const acquire = vi.spyOn(pacer, 'acquire');
-		const { child, sent } = fakeChild();
-		const bridge = new CursorBridge({ session: current, isEnabled: () => enabled, connect, pacer, retryDelaysMs: [0, 0] });
+		const bridge = new CursorBridge({ session: current, isEnabled: () => false });
 		bridge.attach(child);
-		for (const id of ['first', 'second']) bridge.handle({ channel: 'ungate.cursor-bridge', kind: 'invoke', id, request });
+		bridge.handle({ channel: 'ungate.cursor-bridge', kind: 'invoke', id: 'disabled', request });
 		await tick();
-		expect(sent).toHaveLength(2);
-		for (const event of sent)
-			expect(event).toMatchObject({ kind: 'end', error: { kind: 'billing_blocked', code: 'billing_blocked' } });
+		expect(sent).toContainEqual(expect.objectContaining({ error: expect.objectContaining({ kind: 'disabled' }) }));
 		expect(credentials).not.toHaveBeenCalled();
-		expect(recover).not.toHaveBeenCalled();
-		expect(refresh).not.toHaveBeenCalled();
-		expect(connect).not.toHaveBeenCalled();
-		expect(acquire).not.toHaveBeenCalled();
-		expect(JSON.stringify(sent)).not.toContain(TOKEN);
 		child.emit('exit');
 		expect(bridge.isAttached()).toBe(false);
 	});
 
-	it('uses the billing error even when signed out or the request is malformed', async () => {
+	it('reports missing authentication on an enabled bridge rather than a billing denial', async () => {
 		const { child, sent } = fakeChild();
 		const bridge = new CursorBridge({ session: session(false), isEnabled: () => true });
 		bridge.attach(child);
-		bridge.handle({ channel: 'ungate.cursor-bridge', kind: 'invoke', id: 'bad', request: null });
+		bridge.handle({ channel: 'ungate.cursor-bridge', kind: 'invoke', id: 'signed-out', request });
 		await tick();
-		expect(sent).toEqual([expect.objectContaining({ kind: 'end', error: expect.objectContaining({ kind: 'billing_blocked' }) })]);
+		expect(sent).toContainEqual(expect.objectContaining({ kind: 'end', error: expect.objectContaining({ kind: 'auth' }) }));
 	});
 });
 

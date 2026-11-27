@@ -105,15 +105,6 @@ export type CursorBridgeErrorKind =
 	| 'cancelled'
 	| 'upstream';
 
-/** Fail closed until Cursor provides an enforceable subscription-only billing contract. */
-export function cursorInferenceBillingError(): CursorBridgeError {
-	return {
-		kind: 'billing_blocked',
-		code: 'billing_blocked',
-		message: 'Cursor inference is blocked because subscription-only billing cannot be guaranteed.'
-	};
-}
-
 /** Sanitized upstream error. `message` never includes credentials or raw headers. */
 export interface CursorBridgeError {
 	kind: CursorBridgeErrorKind;

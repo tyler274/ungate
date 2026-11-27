@@ -19,7 +19,10 @@ export class RuntimeStateDefaults {
 				url: null,
 				lastSeenAt: now,
 				lastError: null,
-				ownerWindowId: null
+				ownerWindowId: null,
+				warning: null,
+				pid: null,
+				metricsPort: null
 			},
 			keyFix: {
 				enabled: DEFAULT_KEY_FIX_ENABLED
@@ -32,6 +35,7 @@ export class RuntimeStateDefaults {
 				enabled: false
 			},
 			tunnelProvider: 'quick',
+			ngrokDomain: null,
 			clients: {},
 			commands: []
 		};

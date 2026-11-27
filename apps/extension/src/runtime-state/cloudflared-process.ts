@@ -16,7 +16,9 @@ export class CloudflaredProcess {
 		}
 
 		if (port != null) {
-			return command.includes(localApiBaseUrl(port));
+			const origin = localApiBaseUrl(port);
+
+			return command.split(/\s+/).some((argument) => argument === origin || argument === `--url=${origin}`);
 		}
 
 		return /http:\/\/127\.0\.0\.1:\d+/.test(command);
@@ -34,6 +36,34 @@ export class CloudflaredProcess {
 		}
 
 		return null;
+	}
+
+	public static terminate(pid: number): void {
+		try {
+			process.kill(pid);
+		} catch {
+			// The process already exited.
+		}
+	}
+
+	/** Command line of one pid, or null when it has gone or the pid cannot be read. */
+	public static commandOf(pid: number): string | null {
+		if (!Number.isInteger(pid) || pid <= 0) {
+			return null;
+		}
+
+		return this.readCommand(pid);
+	}
+
+	/** True when `pid` is still cloudflared aimed at `port` (any IPv4 origin when `port` is null). */
+	public static isRunningCommand(pid: number, port: number | null): boolean {
+		const command = this.commandOf(pid);
+
+		if (!command) {
+			return false;
+		}
+
+		return this.servesApiPort(command, port);
 	}
 
 	private static listCommands(): ServingCloudflared[] {
@@ -60,15 +90,11 @@ export class CloudflaredProcess {
 				continue;
 			}
 
-			try {
-				const command = fs.readFileSync(`/proc/${entry}/cmdline`).toString('utf8').replaceAll('\0', ' ').trim();
+			const command = this.readCommand(Number(entry));
 
-				if (command) {
-					const serving: ServingCloudflared = { pid: Number(entry), command };
-					commands.push(serving);
-				}
-			} catch {
-				// The process exited between readdir and read.
+			if (command) {
+				const serving: ServingCloudflared = { pid: Number(entry), command };
+				commands.push(serving);
 			}
 		}
 
@@ -96,5 +122,19 @@ export class CloudflaredProcess {
 		}
 
 		return commands;
+	}
+
+	private static readCommand(pid: number): string | null {
+		if (process.platform === 'linux') {
+			try {
+				const command = fs.readFileSync(`/proc/${pid}/cmdline`).toString('utf8').replaceAll('\0', ' ').trim();
+
+				return command || null;
+			} catch {
+				return null;
+			}
+		}
+
+		return this.listPsCommands().find((entry) => entry.pid === pid)?.command ?? null;
 	}
 }

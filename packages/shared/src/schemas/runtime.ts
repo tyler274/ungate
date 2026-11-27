@@ -32,12 +32,22 @@ export const runtimeApiStateSchema = z.object({
 	startSuppressed: z.boolean().optional()
 });
 
+/** `offensive-hostname`: the provider assigned a hostname the word filter rejects and it cannot be rerolled. */
+export const TUNNEL_WARNINGS = ['offensive-hostname'] as const;
+
+export const runtimeTunnelWarningSchema = z.enum(TUNNEL_WARNINGS);
+
 export const runtimeTunnelStateSchema = z.object({
 	status: runtimeTunnelStatusSchema,
 	url: z.string().nullable(),
 	lastSeenAt: z.number(),
 	lastError: z.string().nullable(),
-	ownerWindowId: z.string().nullable()
+	ownerWindowId: z.string().nullable(),
+	// State files written before hostname screening have no `warning`.
+	warning: runtimeTunnelWarningSchema.nullable().default(null),
+	// Detached cloudflared. Absent on state files written before the process was split from the extension host.
+	pid: z.number().nullable().default(null),
+	metricsPort: z.number().nullable().default(null)
 });
 
 export const runtimeKeyFixStateSchema = z.object({
@@ -68,6 +78,8 @@ export const runtimeStateSchema = z.object({
 	cursorProvider: runtimeCursorProviderStateSchema.default({ enabled: false }),
 	// State files written before ngrok existed have no `tunnelProvider`; quick keeps their rotating URL.
 	tunnelProvider: runtimeTunnelProviderSchema.default('quick'),
+	// Optional domain the user owns at ngrok, passed as `--url`. Null keeps the account's dev domain.
+	ngrokDomain: z.string().nullable().default(null),
 	clients: z.record(z.string(), runtimeClientEntrySchema),
 	commands: z.array(runtimeCommandSchema)
 });
