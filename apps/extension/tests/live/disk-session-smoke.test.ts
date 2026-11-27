@@ -1,7 +1,7 @@
 // Live smoke test (not part of CI): builds credentials from Cursor's on-disk session and lists
 // models. From apps/extension:
 //   CURSOR_LIVE=1 node_modules/.bin/vitest run --dir tests/live
-// Set CURSOR_MODEL as well to run inference; it fails while the billing guard blocks Cursor inference.
+// Set CURSOR_MODEL as well to run inference; it bypasses the billing guard, so the request may be charged.
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -60,6 +60,8 @@ describe.runIf(process.env.CURSOR_LIVE === '1')('live Cursor disk session', () =
 				},
 				credentials: () => session.credentials(),
 				refresh: () => session.refresh(),
+				// Opt-in live test against a real account: the person running it accepts the billing risk.
+				billingGuard: false,
 				signal: new AbortController().signal
 			})) {
 				if (event.kind === 'text') text += event.text;
