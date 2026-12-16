@@ -18,7 +18,11 @@ export class ResponsesBodyBuilder {
 		let reasoningEffort = body.reasoning?.effort ?? body.reasoning_effort ?? resolvedModel.reasoningEffort;
 
 		// Astra requires at least low reasoning, including when Cursor requests none.
-		if (resolvedModel.model === 'gpt-6-astra' && (reasoningEffort === 'none' || reasoningEffort === 'minimal')) {
+		if (
+			resolvedModel.model.startsWith('gpt-6') &&
+			resolvedModel.model.includes('astra') &&
+			(reasoningEffort === 'none' || reasoningEffort === 'minimal')
+		) {
 			reasoningEffort = 'low';
 		}
 

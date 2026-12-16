@@ -169,6 +169,7 @@ const PROVIDER_OPTIONS: ProviderOption[] = [
 // Dated variants are the actual stored names for 4.5 models.
 const MODEL_LABELS: Record<string, string> = {
 	'gpt-6-astra': 'GPT-6 Astra',
+	'gpt-6.3-astra': 'GPT-6.3 Astra',
 	// GPT-5.6 OpenAI series
 	'gpt-5.6': 'GPT-5.6',
 	'gpt-5.6-sol': 'GPT-5.6 Sol',
