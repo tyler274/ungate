@@ -4,6 +4,7 @@ import { config } from '../config';
 import { Settings } from '../database/app-settings';
 import { ProviderSettings } from '../database/provider-settings';
 
+import { CodexClientIdentity } from './codex-client-identity';
 import { ResponsesBodyBuilder } from './responses-input-normalizer/build-body';
 import { ResponsesModelResolver } from './responses-input-normalizer/resolve-model';
 import { ResponsesSseProcessor, StreamDiagnostics, StreamStateFactory } from './responses-stream-mapper';
@@ -87,10 +88,10 @@ export class OpenAiClient {
 		return fetch(`${config.openai.codexUrl}/responses`, {
 			method: 'POST',
 			headers: {
+				...CodexClientIdentity.apply({}),
 				'content-type': 'application/json',
 				authorization: `Bearer ${accessToken}`,
 				'chatgpt-account-id': accountId,
-				originator: 'codex_cli_rs',
 				accept: 'text/event-stream'
 			},
 			body: JSON.stringify(requestBody)
