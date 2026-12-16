@@ -23,6 +23,8 @@
           packages = [
             pkgs.nodejs_22
             pkgs.pnpm_10
+            # node-gyp compiles better-sqlite3 when no prebuild matches this Node.
+            pkgs.python3
           ];
         };
       });
