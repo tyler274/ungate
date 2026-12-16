@@ -10,9 +10,9 @@ export const DEFAULT_DASHBOARD_PLACEMENT: DashboardPlacement = 'editor';
 
 export const CLAUDE_CLI_STABLE_VERSION = '2.1.9';
 
-export const CLAUDE_CLI_LATEST_VERSION = '2.1.348';
+export const CLAUDE_CLI_LATEST_VERSION = '2.1.349';
 
-/** Claude Code 2.1.348 VS Code host: entrypoint `claude-vscode`, no agent-sdk segment. */
+/** Claude Code 2.1.349 VS Code host: entrypoint `claude-vscode`, no agent-sdk segment. */
 export const CLAUDE_CLI_USER_AGENT_SUFFIX = '(external, claude-vscode)';
 
 export const MINIMAX_BASE_URLS = {

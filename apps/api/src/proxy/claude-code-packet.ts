@@ -4,7 +4,7 @@
  * Body fields are from a successful `api-request` (model `claude-opus-5-5`,
  * `output_config.effort: medium`) logged by Claude Code 2.1.317. No tokens
  * and no message text. Captured 2.1.317 and 2.1.322 requests differ only in
- * the version. The advertised version is the current npm `latest` (2.1.348);
+ * the version. The advertised version is the current npm `latest` (2.1.349);
  * the beta list and body stay the 2.1.322 capture.
  *
  * The log does not record HTTP headers. The binary builds `User-Agent` as
@@ -13,8 +13,8 @@
  * there is no `agent-sdk` segment. `agent-sdk/0.2.7` is not in this binary.
  */
 export const CLAUDE_CODE_OPUS_PACKET = {
-	cliVersion: '2.1.348',
-	userAgent: 'claude-cli/2.1.348 (external, claude-vscode)',
+	cliVersion: '2.1.349',
+	userAgent: 'claude-cli/2.1.349 (external, claude-vscode)',
 	identity: "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK.",
 	betas: [
 		'claude-code-20250219',
