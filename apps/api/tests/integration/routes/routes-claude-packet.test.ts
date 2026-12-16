@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 describe('Claude Code Opus packet', () => {
-	it('sends the 2.1.348 headers and body for opus-5.5-medium', async () => {
+	it('sends the 2.1.349 headers and body for opus-5.5-medium', async () => {
 		Settings.get();
 		Settings.update({ claudeCliVersionMode: 'latest' });
 		ModelMappings.replace([
