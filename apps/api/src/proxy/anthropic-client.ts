@@ -3,6 +3,7 @@ import { logger } from 'src/utils/logger';
 import { OAuth } from '../auth/oauth';
 import { config } from '../config';
 import { RequestHeuristics } from '../metrics/request-heuristics';
+import { ToolArgumentCoercer } from '../tools/argument-coercer';
 
 import { AccountFallback } from './account-fallback';
 import { type AnthropicCaller, TRANSLATED_CALLER } from './anthropic-caller';
@@ -23,6 +24,7 @@ type RequestResult =
 			response: Response;
 			source: RequestSource;
 			reverseToolMapping: Record<string, string>;
+			toolSchemas: Record<string, Record<string, unknown>>;
 			onStreamError: (error: Record<string, unknown> | undefined) => void;
 			telemetry: RequestTelemetry;
 	  }
@@ -129,6 +131,7 @@ async function sendPinned(
 interface PreparedRequest {
 	body: AnthropicRequest;
 	reverseToolMapping: Record<string, string>;
+	toolSchemas: Record<string, Record<string, unknown>>;
 	headersFor: (accessToken: string) => Record<string, string>;
 }
 
@@ -138,10 +141,16 @@ interface PreparedRequest {
  */
 function prepare(body: AnthropicRequest, caller: AnthropicCaller): PreparedRequest {
 	if (caller.kind === 'claude-code') {
-		return { body, reverseToolMapping: {}, headersFor: (token) => RequestBuilder.claudeCodeCallerHeaders(caller.headers, token) };
+		return {
+			body,
+			reverseToolMapping: {},
+			toolSchemas: ToolArgumentCoercer.collectSchemas(body.tools),
+			headersFor: (token) => RequestBuilder.claudeCodeCallerHeaders(caller.headers, token)
+		};
 	}
 
 	const preparedBody = RequestBuilder.prepareClaudeCodeBody(body);
+	const toolSchemas = ToolArgumentCoercer.collectSchemas(preparedBody.tools);
 
 	let reverseToolMapping: Record<string, string> = {};
 	if (preparedBody.tools && preparedBody.tools.length > 0) {
@@ -150,7 +159,12 @@ function prepare(body: AnthropicRequest, caller: AnthropicCaller): PreparedReque
 		reverseToolMapping = mapped.reverseMapping;
 	}
 
-	return { body: preparedBody, reverseToolMapping, headersFor: (token) => RequestBuilder.getClaudeOAuthHeaders(token) };
+	return {
+		body: preparedBody,
+		reverseToolMapping,
+		toolSchemas,
+		headersFor: (token) => RequestBuilder.getClaudeOAuthHeaders(token)
+	};
 }
 
 async function makeClaudeCodeRequest(
@@ -160,7 +174,7 @@ async function makeClaudeCodeRequest(
 	signal?: AbortSignal
 ): Promise<RequestResult> {
 	try {
-		const { body: preparedBody, reverseToolMapping, headersFor } = prepare(body, caller);
+		const { body: preparedBody, reverseToolMapping, toolSchemas, headersFor } = prepare(body, caller);
 
 		const url = `${config.anthropic.apiUrl}${endpoint}?beta=true`;
 		const payload = JSON.stringify(preparedBody);
@@ -267,7 +281,7 @@ async function makeClaudeCodeRequest(
 			response.headers
 		);
 
-		return { success: true, response, source: 'claude', reverseToolMapping, onStreamError, telemetry };
+		return { success: true, response, source: 'claude', reverseToolMapping, toolSchemas, onStreamError, telemetry };
 	} catch (error) {
 		if (signal?.aborted) {
 			logger.log('Claude Code request aborted by client; fallback stopped');
@@ -365,6 +379,7 @@ export async function proxyRequest(
 				source: claudeResult.source,
 				startTime,
 				reverseToolMapping: claudeResult.reverseToolMapping,
+				toolSchemas: claudeResult.toolSchemas,
 				inputTokens,
 				outputTokens,
 				onStreamError: claudeResult.onStreamError,

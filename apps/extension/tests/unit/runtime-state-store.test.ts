@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RuntimeStateStore } from '../../src/runtime-state/runtime-state-store';
+import { RuntimeStateStore } from 'src/runtime-state/runtime-state-store';
 
 import type { RuntimeState, TunnelStatus } from '@ungate/shared/frontend';
 
@@ -15,7 +15,7 @@ const { runtimeMutateMock, runtimeReadMock, findServingCloudflaredMock, isRunnin
 		};
 	});
 
-vi.mock('../../src/runtime-state/cloudflared-process', () => {
+vi.mock('src/runtime-state/cloudflared-process', () => {
 	return {
 		CloudflaredProcess: {
 			findServing: (port: number | null) => findServingCloudflaredMock(port),
@@ -25,7 +25,7 @@ vi.mock('../../src/runtime-state/cloudflared-process', () => {
 	};
 });
 
-vi.mock('../../src/runtime-state/file-store', () => {
+vi.mock('src/runtime-state/file-store', () => {
 	return {
 		RuntimeStateFileStore: {
 			read: runtimeReadMock,
@@ -59,7 +59,6 @@ function createState(apiStatus: RuntimeState['api']['status'], lastError: string
 		},
 		keyFix: { enabled: false },
 		autoTunnel: { enabled: false, lastAppliedUrl: null },
-		cursorProvider: { enabled: false },
 		tunnelProvider: 'quick',
 		ngrokDomain: null,
 		clients: {},
@@ -206,6 +205,55 @@ describe('RuntimeStateStore', () => {
 		expect(terminateCloudflaredMock).toHaveBeenCalledWith(42);
 		expect(next.tunnel.url).toBeNull();
 		expect(next.tunnel.status).toBe('stopped');
+	});
+
+	it('terminates an orphaned cloudflared whose metrics endpoint does not answer', async () => {
+		const initial = createOrphanedTunnelState('running');
+		initial.tunnel.pid = 42;
+		initial.tunnel.metricsPort = 45000;
+		isRunningCommandMock.mockReturnValue(true);
+		runtimeReadMock.mockReturnValue(initial);
+		runtimeMutateMock.mockImplementation((mutator) => Promise.resolve(mutator(structuredClone(initial))));
+
+		const next = await RuntimeStateStore.reconcileOrphanedTunnel(initial);
+
+		expect(terminateCloudflaredMock).toHaveBeenCalledWith(42);
+		expect(next.tunnel.url).toBeNull();
+		expect(next.tunnel.pid).toBeNull();
+	});
+
+	it('terminates an orphaned cloudflared aimed at an api port that is no longer current', async () => {
+		const initial = createOrphanedTunnelState('running');
+		initial.tunnel.pid = 42;
+		initial.tunnel.metricsPort = 45000;
+		isRunningCommandMock.mockImplementation((_pid, port) => port === null);
+		runtimeReadMock.mockReturnValue(initial);
+		runtimeMutateMock.mockImplementation((mutator) => Promise.resolve(mutator(structuredClone(initial))));
+
+		const next = await RuntimeStateStore.reconcileOrphanedTunnel(initial);
+
+		expect(isRunningCommandMock).toHaveBeenCalledWith(42, 47821);
+		expect(terminateCloudflaredMock).toHaveBeenCalledWith(42);
+		expect(fetch).not.toHaveBeenCalled();
+		expect(next.tunnel.url).toBeNull();
+		expect(next.tunnel.pid).toBeNull();
+	});
+
+	it('probes the metrics endpoint outside the lock and keeps a tunnel another window replaced meanwhile', async () => {
+		const initial = createOrphanedTunnelState('running');
+		initial.tunnel.pid = 42;
+		initial.tunnel.metricsPort = 45000;
+		const replaced = structuredClone(initial);
+		replaced.tunnel.url = 'https://fresh.trycloudflare.com';
+		replaced.tunnel.pid = 43;
+		isRunningCommandMock.mockReturnValue(true);
+		runtimeMutateMock.mockImplementation((mutator) => Promise.resolve(mutator(structuredClone(replaced))));
+
+		const next = await RuntimeStateStore.reconcileOrphanedTunnel(initial);
+
+		expect(fetch).toHaveBeenCalled();
+		expect(next.tunnel.url).toBe('https://fresh.trycloudflare.com');
+		expect(next.tunnel.pid).toBe(43);
 	});
 
 	it('returns live-owned tunnel unchanged without mutate', async () => {

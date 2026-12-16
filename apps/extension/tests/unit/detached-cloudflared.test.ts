@@ -18,6 +18,7 @@ vi.mock('node:child_process', () => {
 });
 
 import { DetachedCloudflared } from '../../src/detached-cloudflared';
+import { QuickTunnelMetrics } from '../../src/quick-tunnel-metrics';
 import { CloudflaredProcess } from '../../src/runtime-state/cloudflared-process';
 import { config } from '../../src/runtime-state/config';
 
@@ -82,7 +83,7 @@ describe('DetachedCloudflared', () => {
 		const { child, unref } = fakeChild();
 		mocks.spawnMock.mockReturnValue(child);
 		vi.spyOn(process, 'kill').mockImplementation(() => true);
-		vi.spyOn(CloudflaredProcess, 'isRunningCommand').mockReturnValue(true);
+		vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(true);
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(() =>
@@ -115,7 +116,7 @@ describe('DetachedCloudflared', () => {
 				'--logfile',
 				logPath
 			],
-			{ detached: true, stdio: 'ignore' }
+			{ detached: true, stdio: 'ignore', windowsHide: true }
 		);
 		expect(unref).toHaveBeenCalledOnce();
 		expect(fs.readFileSync(logPath, 'utf8')).toBe('');
@@ -128,13 +129,44 @@ describe('DetachedCloudflared', () => {
 		expect(exits).toEqual([]);
 	});
 
+	it('ignores api.trycloudflare.com and waits for the quick tunnel hostname', async () => {
+		vi.useFakeTimers();
+		logPath = tempLog();
+		const { child } = fakeChild();
+		mocks.spawnMock.mockReturnValue(child);
+		vi.spyOn(process, 'kill').mockImplementation(() => true);
+		vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(true);
+		const readHostname = vi
+			.spyOn(QuickTunnelMetrics, 'readHostname')
+			.mockResolvedValueOnce('api.trycloudflare.com')
+			.mockResolvedValue('table-tee-defines-customs.trycloudflare.com');
+
+		await create().start({
+			binaryPath: '/tmp/cloudflared',
+			origin: 'http://127.0.0.1:47821',
+			originPort: 47821,
+			configArg: '/dev/null',
+			logPath,
+			metricsPort: 45000
+		});
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(urls).toEqual([]);
+
+		await vi.advanceTimersByTimeAsync(config.tunnelManager.quickTunnelPollIntervalMs);
+
+		expect(readHostname).toHaveBeenCalledTimes(2);
+		expect(urls).toEqual(['https://table-tee-defines-customs.trycloudflare.com']);
+		expect(exits).toEqual([]);
+	});
+
 	it('follows new log lines and does not treat them as the tunnel URL', async () => {
 		vi.useFakeTimers();
 		logPath = tempLog();
 		const { child } = fakeChild();
 		mocks.spawnMock.mockReturnValue(child);
 		vi.spyOn(process, 'kill').mockImplementation(() => true);
-		vi.spyOn(CloudflaredProcess, 'isRunningCommand').mockReturnValue(true);
+		vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(true);
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(() => Promise.resolve({ ok: false }))
@@ -162,7 +194,7 @@ describe('DetachedCloudflared', () => {
 		logPath = tempLog();
 		fs.writeFileSync(logPath, 'already running\n');
 		vi.spyOn(process, 'kill').mockImplementation(() => true);
-		vi.spyOn(CloudflaredProcess, 'isRunningCommand').mockReturnValue(true);
+		vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(true);
 
 		create().attach({ pid: FAKE_PID, metricsPort: 45000, originPort: 47821, logPath });
 		await vi.advanceTimersByTimeAsync(config.tunnelManager.logFollowIntervalMs);
@@ -179,7 +211,7 @@ describe('DetachedCloudflared', () => {
 		const { child } = fakeChild();
 		mocks.spawnMock.mockReturnValue(child);
 		vi.spyOn(process, 'kill').mockImplementation(() => true);
-		const alive = vi.spyOn(CloudflaredProcess, 'isRunningCommand').mockReturnValue(true);
+		const alive = vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(true);
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(() => Promise.resolve({ ok: false }))
@@ -209,7 +241,7 @@ describe('DetachedCloudflared', () => {
 		const { child } = fakeChild();
 		mocks.spawnMock.mockReturnValue(child);
 		const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
-		vi.spyOn(CloudflaredProcess, 'isRunningCommand').mockReturnValue(false);
+		vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(false);
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(() => Promise.resolve({ ok: false }))
@@ -237,7 +269,7 @@ describe('DetachedCloudflared', () => {
 		const { child } = fakeChild();
 		mocks.spawnMock.mockReturnValue(child);
 		vi.spyOn(process, 'kill').mockImplementation(() => true);
-		vi.spyOn(CloudflaredProcess, 'isRunningCommand').mockReturnValue(true);
+		vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(true);
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(() => Promise.resolve({ ok: false }))
@@ -258,16 +290,41 @@ describe('DetachedCloudflared', () => {
 		expect(metrics).not.toBe('127.0.0.1:0');
 	});
 
+	it('catches a reused pid with the periodic command-line check', async () => {
+		vi.useFakeTimers();
+		logPath = tempLog();
+		vi.spyOn(process, 'kill').mockImplementation(() => true);
+		vi.spyOn(CloudflaredProcess, 'isAlive').mockReturnValue(true);
+		const command = vi.spyOn(CloudflaredProcess, 'isRunningCommand').mockReturnValue(false);
+		const { livenessIntervalMs, livenessCommandCheckEvery } = config.tunnelManager;
+
+		create().attach({ pid: FAKE_PID, metricsPort: 45000, originPort: 47821, logPath });
+		await vi.advanceTimersByTimeAsync(livenessIntervalMs * (livenessCommandCheckEvery - 1));
+
+		expect(command).not.toHaveBeenCalled();
+		expect(exits).toEqual([]);
+
+		await vi.advanceTimersByTimeAsync(livenessIntervalMs);
+
+		expect(command).toHaveBeenCalledWith(FAKE_PID, 47821);
+		expect(exits).toEqual(['Tunnel exited unexpectedly']);
+	});
+});
+
+describe('QuickTunnelMetrics', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
 	it('compares a recorded URL with the quicktunnel hostname', async () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ hostname: 'kept.trycloudflare.com' }) }))
 		);
-		const probe = create();
 
-		await expect(probe.readQuickTunnelHostname(45000)).resolves.toBe('kept.trycloudflare.com');
-		expect(probe.hostnameMatches('https://kept.trycloudflare.com/', 'kept.trycloudflare.com')).toBe(true);
-		expect(probe.hostnameMatches('https://kept.trycloudflare.com', 'other.trycloudflare.com')).toBe(false);
+		await expect(QuickTunnelMetrics.readHostname(45000)).resolves.toBe('kept.trycloudflare.com');
+		expect(QuickTunnelMetrics.hostnameMatches('https://kept.trycloudflare.com/', 'kept.trycloudflare.com')).toBe(true);
+		expect(QuickTunnelMetrics.hostnameMatches('https://kept.trycloudflare.com', 'other.trycloudflare.com')).toBe(false);
 		expect(fetch).toHaveBeenCalledWith(
 			'http://127.0.0.1:45000/quicktunnel',
 			expect.objectContaining({ signal: expect.any(AbortSignal) })

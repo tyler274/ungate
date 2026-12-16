@@ -6,6 +6,10 @@
 			"ES2022"
 		],
 		"moduleResolution": "Bundler",
+		"baseUrl": "./",
+		"paths": {
+			"src/*": ["src/*"]
+		},
 		"importHelpers": false,
 		"noEmit": true
 	},

@@ -3,6 +3,7 @@ import { logger } from 'src/utils/logger';
 import { AnthropicToOpenai } from '../adapter/anthropic-to-openai';
 import { Requests } from '../database/requests';
 import { RequestHeuristics } from '../metrics/request-heuristics';
+import { ToolArgumentCoercer } from '../tools/argument-coercer';
 import { ToolNormalizer } from '../tools/normalizer';
 import { type ToolUseBlock, type StreamResult, type RequestContext } from '../types/proxy';
 
@@ -207,7 +208,11 @@ export class OpenAIStreamHandler {
 							input: parsedArgs
 						};
 
-						const normalized = ToolNormalizer.normalize(toolUse);
+						const coerced: ToolUseBlock = {
+							...toolUse,
+							input: ToolArgumentCoercer.coerce(toolCall.name, toolUse.input, context.toolSchemas?.[toolCall.name])
+						};
+						const normalized = ToolNormalizer.normalize(coerced);
 						if (ToolNormalizer.hasChanged(toolUse, normalized)) {
 							finalJson = JSON.stringify(normalized.input);
 						}
