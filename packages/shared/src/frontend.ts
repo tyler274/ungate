@@ -17,6 +17,7 @@ export type ExtensionToWebview =
 	| { type: 'tunnel-status'; state: TunnelState }
 	| { type: 'key-fix-state'; enabled: boolean }
 	| { type: 'auto-tunnel-state'; enabled: boolean }
+	| { type: 'cursor-provider-state'; enabled: boolean }
 	| { type: 'tunnel-config'; provider: TunnelProvider; tokenSet: boolean; domain: string | null }
 	| { type: 'dashboard-placement-state'; placement: DashboardPlacement }
 	| { type: 'log'; source: 'api' | 'tunnel'; entry: LogEntry }
@@ -31,6 +32,7 @@ export type WebviewToExtension =
 	| { type: 'restart-tunnel' }
 	| { type: 'set-key-fix-enabled'; enabled: boolean }
 	| { type: 'set-auto-tunnel-enabled'; enabled: boolean }
+	| { type: 'set-cursor-provider-enabled'; enabled: boolean }
 	| { type: 'set-tunnel-provider'; provider: TunnelProvider }
 	| { type: 'set-ngrok-auth-token'; token: string }
 	| { type: 'set-dashboard-placement'; placement: DashboardPlacement }

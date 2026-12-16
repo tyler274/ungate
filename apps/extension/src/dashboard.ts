@@ -17,6 +17,7 @@ export type Msg =
 	| { type: 'open-external-url'; url: string }
 	| { type: 'set-key-fix-enabled'; enabled: boolean }
 	| { type: 'set-auto-tunnel-enabled'; enabled: boolean }
+	| { type: 'set-cursor-provider-enabled'; enabled: boolean }
 	| { type: 'set-tunnel-provider'; provider: 'quick' | 'ngrok' }
 	| { type: 'set-ngrok-auth-token'; token: string }
 	| { type: 'set-dashboard-placement'; placement: DashboardPlacement }
@@ -154,6 +155,10 @@ export class Dashboard implements vscode.WebviewViewProvider {
 		this.postToWebviews({ type: 'auto-tunnel-state', enabled });
 	}
 
+	sendCursorProviderState(enabled: boolean): void {
+		this.postToWebviews({ type: 'cursor-provider-state', enabled });
+	}
+
 	sendPlacementState(placement: DashboardPlacement = this.getPlacement()): void {
 		this.postToWebviews({ type: 'dashboard-placement-state', placement });
 	}
@@ -231,7 +236,7 @@ export class Dashboard implements vscode.WebviewViewProvider {
 			return { type: 'open-external-url', url };
 		}
 
-		if (type === 'set-key-fix-enabled' || type === 'set-auto-tunnel-enabled') {
+		if (type === 'set-key-fix-enabled' || type === 'set-auto-tunnel-enabled' || type === 'set-cursor-provider-enabled') {
 			const enabled = record.enabled;
 
 			if (typeof enabled !== 'boolean') {

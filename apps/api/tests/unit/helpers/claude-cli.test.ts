@@ -24,6 +24,16 @@ describe('ClaudeCliVersion', () => {
 		expect(ClaudeCliVersion.isVersionString('v2.1.280')).toBe(false);
 	});
 
+	it('raises an older Claude Code user agent up to the floor and keeps a newer one', () => {
+		expect(ClaudeCliVersion.raiseUserAgent('claude-cli/2.1.283 (external, cli)', '2.1.348')).toBe(
+			'claude-cli/2.1.348 (external, cli)'
+		);
+		expect(ClaudeCliVersion.raiseUserAgent('claude-cli/2.1.350 (external, cli)', '2.1.348')).toBe(
+			'claude-cli/2.1.350 (external, cli)'
+		);
+		expect(ClaudeCliVersion.raiseUserAgent('cursor', '2.1.348')).toBe('cursor');
+	});
+
 	it('returns error message for invalid custom version input', () => {
 		expect(ClaudeCliVersion.validateCustomVersion('')).toMatch(/2\.1\.280/);
 		expect(ClaudeCliVersion.validateCustomVersion('2.1.280')).toBeNull();
