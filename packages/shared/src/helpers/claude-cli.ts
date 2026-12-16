@@ -42,4 +42,28 @@ export class ClaudeCliVersion {
 
 		return null;
 	}
+
+	/** Negative when `left` is older than `right`. Both values are `X.Y.Z`. */
+	public static compare(left: string, right: string): number {
+		const a = left.split('.').map((part) => Number(part));
+		const b = right.split('.').map((part) => Number(part));
+
+		for (let index = 0; index < 3; index++) {
+			const delta = (a[index] ?? 0) - (b[index] ?? 0);
+			if (delta !== 0) return delta;
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Raises a `claude-cli/<version>` user agent up to `floor` when it is older.
+	 * A newer caller, or a user agent that is not Claude Code, is left as sent.
+	 */
+	public static raiseUserAgent(userAgent: string, floor: string): string {
+		const match = /claude-cli\/(\d+\.\d+\.\d+)/.exec(userAgent);
+		if (!match || this.compare(match[1], floor) >= 0) return userAgent;
+
+		return userAgent.replace(`claude-cli/${match[1]}`, `claude-cli/${floor}`);
+	}
 }

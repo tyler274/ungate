@@ -105,8 +105,13 @@ export class RequestBuilder {
 			.filter(Boolean);
 		if (!betas.includes(OAUTH_BETA)) betas.push(OAUTH_BETA);
 
+		const userAgent = callerHeaders['user-agent'];
+		const { claudeCliVersionMode, claudeCliVersionCustom } = Settings.get();
+		const floor = ClaudeCliVersion.resolve(claudeCliVersionMode, claudeCliVersionCustom);
+
 		return {
 			...callerHeaders,
+			...(userAgent ? { 'user-agent': ClaudeCliVersion.raiseUserAgent(userAgent, floor) } : {}),
 			'anthropic-version': callerHeaders['anthropic-version'] ?? '2023-06-01',
 			'anthropic-beta': betas.join(','),
 			Accept: 'application/json',

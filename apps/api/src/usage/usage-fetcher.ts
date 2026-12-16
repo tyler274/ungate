@@ -5,6 +5,7 @@ import { OAuth } from '../auth/oauth';
 import { OpenAIOAuthService } from '../auth/openai/openai-oauth-service';
 import { config } from '../config';
 import { OAuthAccounts, type OAuthAccountRow } from '../database/oauth-accounts';
+import { CodexClientIdentity } from '../proxy/codex-client-identity';
 import { RequestBuilder } from '../proxy/request-builder';
 
 import { shouldLiftCooldown } from './upgrade-detector';
@@ -206,10 +207,10 @@ export class UsageFetcher {
 						'User-Agent': RequestBuilder.getClaudeOAuthUserAgent()
 					}
 				: {
+						...CodexClientIdentity.apply({}),
 						accept: 'application/json',
 						authorization: `Bearer ${token.accessToken}`,
-						'chatgpt-account-id': token.workspaceId ?? '',
-						originator: 'codex_cli_rs'
+						'chatgpt-account-id': token.workspaceId ?? ''
 					};
 		const url = provider === 'claude' ? config.anthropic.usageUrl : config.openai.usageUrl;
 

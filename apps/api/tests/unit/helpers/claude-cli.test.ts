@@ -9,7 +9,7 @@ describe('ClaudeCliVersion', () => {
 
 	it('resolves stable, latest, and custom versions', () => {
 		expect(ClaudeCliVersion.resolve('stable', null)).toBe('2.1.9');
-		expect(ClaudeCliVersion.resolve('latest', null)).toBe('2.1.322');
+		expect(ClaudeCliVersion.resolve('latest', null)).toBe('2.1.348');
 		expect(ClaudeCliVersion.resolve('custom', '2.1.280')).toBe('2.1.280');
 	});
 
@@ -22,6 +22,16 @@ describe('ClaudeCliVersion', () => {
 		expect(ClaudeCliVersion.isVersionString('2.1.280')).toBe(true);
 		expect(ClaudeCliVersion.isVersionString('2.1')).toBe(false);
 		expect(ClaudeCliVersion.isVersionString('v2.1.280')).toBe(false);
+	});
+
+	it('raises an older Claude Code user agent up to the floor and keeps a newer one', () => {
+		expect(ClaudeCliVersion.raiseUserAgent('claude-cli/2.1.283 (external, cli)', '2.1.348')).toBe(
+			'claude-cli/2.1.348 (external, cli)'
+		);
+		expect(ClaudeCliVersion.raiseUserAgent('claude-cli/2.1.350 (external, cli)', '2.1.348')).toBe(
+			'claude-cli/2.1.350 (external, cli)'
+		);
+		expect(ClaudeCliVersion.raiseUserAgent('cursor', '2.1.348')).toBe('cursor');
 	});
 
 	it('returns error message for invalid custom version input', () => {

@@ -47,10 +47,13 @@ describe('ZipExtractor', () => {
 		directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ungate-zip-'));
 		const zipPath = path.join(directory, 'tools.zip');
 		const destDir = path.join(directory, 'out');
-		fs.writeFileSync(zipPath, zipWithEntries([
-			{ name: 'sqlite-tools/sqlite3', data: Buffer.from('sqlite-binary') },
-			{ name: 'note.txt', data: Buffer.from('hello'), method: 8 }
-		]));
+		fs.writeFileSync(
+			zipPath,
+			zipWithEntries([
+				{ name: 'sqlite-tools/sqlite3', data: Buffer.from('sqlite-binary') },
+				{ name: 'note.txt', data: Buffer.from('hello'), method: 8 }
+			])
+		);
 
 		await ZipExtractor.extract(zipPath, destDir);
 

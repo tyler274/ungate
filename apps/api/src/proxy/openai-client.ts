@@ -6,6 +6,7 @@ import { Settings } from '../database/app-settings';
 import { Requests } from '../database/requests';
 
 import { AccountFallback } from './account-fallback';
+import { CodexClientIdentity } from './codex-client-identity';
 import { ResponsesBodyBuilder } from './responses-input-normalizer/build-body';
 import { ResponsesModelResolver } from './responses-input-normalizer/resolve-model';
 import { ResponsesSseProcessor, StreamDiagnostics, StreamStateFactory, type StreamState } from './responses-stream-mapper';
@@ -284,8 +285,7 @@ export class OpenAiClient {
 			{
 				method: 'POST',
 				headers: {
-					originator: 'codex_cli_rs',
-					...callerHeaders,
+					...CodexClientIdentity.apply(callerHeaders),
 					'content-type': 'application/json',
 					authorization: `Bearer ${accessToken}`,
 					'chatgpt-account-id': accountId,

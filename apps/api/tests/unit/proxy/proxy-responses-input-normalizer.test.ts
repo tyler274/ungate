@@ -124,6 +124,20 @@ describe('proxy-responses-input-normalizer', () => {
 		expect(payload.reasoning).toEqual({ effort: 'low' });
 	});
 
+	it('raises none reasoning to low for GPT-6.3 Astra', () => {
+		const { payload } = ResponsesBodyBuilder.buildBody(
+			{
+				model: 'gpt-6.3-astra',
+				messages: [{ role: 'user', content: 'hello' }],
+				reasoning: { effort: 'none' }
+			},
+			'gpt-6.3-astra',
+			{ instructionsFallback: 'fallback' }
+		);
+
+		expect(payload.reasoning).toEqual({ effort: 'low' });
+	});
+
 	it('prefers explicit reasoning over model-derived effort and keeps no tool_choice without tools', () => {
 		const { payload } = ResponsesBodyBuilder.buildBody(
 			{

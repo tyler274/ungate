@@ -348,4 +348,40 @@ describe('database-model-mappings', () => {
 			expect(ModelMappings.list().map((model) => model.id)).toEqual(['opus-5.5-medium']);
 		});
 	});
+
+	describe('migration _0020 (GPT-6.3 Astra)', () => {
+		const seed = readFileSync(join(__dirname, '../../../drizzle/_0020.sql'), 'utf8');
+
+		it('seeds GPT-6.3 Astra tiers and skips a tier the user already defined', () => {
+			ModelMappings.replace([
+				{
+					id: 'my-astra',
+					label: 'My Astra',
+					provider: 'openai',
+					upstreamModel: 'gpt-6.3-astra',
+					sortOrder: 0,
+					reasoningBudget: 'high',
+					serviceTier: 'default'
+				}
+			]);
+			getSqlite().exec(seed);
+			getSqlite().exec(seed);
+
+			expect(ModelMappings.resolveForChatCompletion('ungate-astra-6.3-medium')).toMatchObject({
+				provider: 'openai',
+				upstreamModel: 'gpt-6.3-astra',
+				reasoningBudget: 'medium',
+				serviceTier: 'default'
+			});
+			expect(ModelMappings.resolveForChatCompletion('ungate-astra-6.3-fast-medium')?.serviceTier).toBe('priority');
+			expect(ModelMappings.list().filter((model) => model.upstreamModel === 'gpt-6.3-astra').map((model) => model.id)).toEqual([
+				'my-astra',
+				'ungate-astra-6.3-low',
+				'ungate-astra-6.3-medium',
+				'ungate-astra-6.3-xhigh',
+				'ungate-astra-6.3-max',
+				'ungate-astra-6.3-fast-medium'
+			]);
+		});
+	});
 });

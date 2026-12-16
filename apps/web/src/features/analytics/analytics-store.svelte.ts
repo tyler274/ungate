@@ -191,6 +191,7 @@ const PROVIDER_OPTIONS: ProviderOption[] = [
 // Dated variants are the actual stored names for 4.5 models.
 const MODEL_LABELS: Record<string, string> = {
 	'gpt-6-astra': 'GPT-6 Astra',
+	'gpt-6.3-astra': 'GPT-6.3 Astra',
 	'claude-opus-5-5': 'Claude Opus 5.5',
 	'claude-sonnet-5-5': 'Claude Sonnet 5.5',
 	'claude-haiku-5-5': 'Claude Haiku 5.5',

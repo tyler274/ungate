@@ -113,6 +113,9 @@ describe('routes-responses', () => {
 		expect(headers['session-id']).toBe('sess-1');
 		expect(headers['thread-id']).toBe('thread-1');
 		expect(headers.originator).toBe('codex_exec');
+		expect(headers.version).toBe('0.178.0');
+		expect(headers['user-agent']).toBe('codex_exec/0.178.0');
+		expect(headers['openai-beta']).toBe('responses=experimental');
 		expect(headers['x-codex-turn-metadata']).toBe('t');
 
 		const row = lastRow();

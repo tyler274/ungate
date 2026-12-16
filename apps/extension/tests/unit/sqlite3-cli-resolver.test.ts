@@ -151,9 +151,11 @@ describe('Sqlite3CliResolver', () => {
 			return value.startsWith(os.tmpdir()) && value.endsWith(`${path.sep}sqlite3`);
 		});
 		mockEmptyPath();
-		vi.spyOn(ZipExtractor, 'extract').mockImplementation(async (_zipPath, destDir) => {
+		vi.spyOn(ZipExtractor, 'extract').mockImplementation((_zipPath, destDir) => {
 			fs.mkdirSync(destDir, { recursive: true });
 			fs.writeFileSync(path.join(destDir, 'sqlite3'), '');
+
+			return Promise.resolve();
 		});
 
 		const downloadSpy = vi
