@@ -552,24 +552,32 @@ describe('ExtensionController', () => {
 		}
 	);
 
-	it('keeps the cursor session of an enabled provider across syncs', async () => {
-		const { controller, apiServer, dashboard } = createController('window-a');
-		const runtimeState = createRuntimeState(['window-a'], 47821);
-		runtimeState.cursorProvider.enabled = true;
-		runtimeReadMock.mockReturnValue(runtimeState);
-		runtimeGetLiveClientIdsMock.mockReturnValue(['window-a']);
-		runtimeTouchClientMock.mockResolvedValue(runtimeState);
-		runtimeGetLeaderWindowIdMock.mockReturnValue('window-a');
-		apiServer.spawnedApi.mockReturnValue(true);
-		const disconnectProvider = vi.fn();
-		Object.assign(controller as object, { cursorBridge: { disconnectProvider } });
+	it.each([
+		{ billingGuard: true, cancels: 2 },
+		{ billingGuard: false, cancels: 0 }
+	])(
+		'keeps the cursor session of an enabled provider across syncs (billingGuard=$billingGuard)',
+		async ({ billingGuard, cancels }) => {
+			const { controller, apiServer, dashboard } = createController('window-a');
+			const runtimeState = createRuntimeState(['window-a'], 47821);
+			runtimeState.cursorProvider = { enabled: true, billingGuard };
+			runtimeReadMock.mockReturnValue(runtimeState);
+			runtimeGetLiveClientIdsMock.mockReturnValue(['window-a']);
+			runtimeTouchClientMock.mockResolvedValue(runtimeState);
+			runtimeGetLeaderWindowIdMock.mockReturnValue('window-a');
+			apiServer.spawnedApi.mockReturnValue(true);
+			const disconnectProvider = vi.fn();
+			const cancelAll = vi.fn();
+			Object.assign(controller as object, { cursorBridge: { disconnectProvider, cancelAll } });
 
-		await getInternals(controller).syncFromRuntimeState();
-		await getInternals(controller).syncFromRuntimeState();
+			await getInternals(controller).syncFromRuntimeState();
+			await getInternals(controller).syncFromRuntimeState();
 
-		expect(dashboard.sendCursorProviderState).toHaveBeenCalledWith(true);
-		expect(disconnectProvider).not.toHaveBeenCalled();
-	});
+			expect(dashboard.sendCursorProviderState).toHaveBeenCalledWith({ enabled: true, billingGuard });
+			expect(disconnectProvider).not.toHaveBeenCalled();
+			expect(cancelAll).toHaveBeenCalledTimes(cancels);
+		}
+	);
 
 	it('keeps the ipc bridge of an api it spawned', async () => {
 		const { controller, apiServer } = createController('window-a');
