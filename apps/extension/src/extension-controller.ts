@@ -562,7 +562,7 @@ export class ExtensionController {
 		}
 
 		if (!enabled) {
-			this.cursorBridge.cancelAll();
+			this.cursorBridge.disconnectProvider();
 		}
 
 		this.log(`[cursor] provider ${enabled ? 'connected' : 'disconnected'}`);
@@ -762,7 +762,7 @@ export class ExtensionController {
 		void this.sendTunnelConfig(runtimeState);
 		this.dashboard.sendCursorProviderState(runtimeState.cursorProvider.enabled);
 		if (!runtimeState.cursorProvider.enabled) {
-			this.cursorBridge?.cancelAll();
+			this.cursorBridge?.disconnectProvider();
 		}
 		this.updateStatusBar();
 	}

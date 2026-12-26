@@ -91,6 +91,102 @@ describe('CursorDiskSession', () => {
 		expect(session.tokenEncrypted()).toBe(false);
 	});
 
+	it('decrypts an unchanged stored token once and a rotated one again', async () => {
+		const items: Record<string, string> = { 'cursorAuth/accessToken': 'cursor-safe-storage:v1:first' };
+		const tokens: Record<string, string> = {
+			'cursor-safe-storage:v1:first': jwt(NOW / 1000 + 3600),
+			'cursor-safe-storage:v1:second': jwt(NOW / 1000 + 7200)
+		};
+		const decryptToken = vi.fn((value: string) => Promise.resolve(tokens[value]));
+		const { session } = disk(items, STORAGE, decryptToken);
+		await session.refresh();
+		await session.refresh(true);
+		expect(decryptToken).toHaveBeenCalledTimes(1);
+		expect(session.current()?.token).toBe(tokens['cursor-safe-storage:v1:first']);
+
+		items['cursorAuth/accessToken'] = 'cursor-safe-storage:v1:second';
+		await session.refresh(true);
+		expect(decryptToken).toHaveBeenCalledTimes(2);
+		expect(session.current()?.token).toBe(tokens['cursor-safe-storage:v1:second']);
+	});
+
+	it('forgets the decrypted token on sign-out', async () => {
+		const items: Record<string, string> = { 'cursorAuth/accessToken': 'cursor-safe-storage:v1:first' };
+		const decryptToken = vi.fn(() => Promise.resolve(jwt(NOW / 1000 + 3600)));
+		const { session } = disk(items, STORAGE, decryptToken);
+		await session.refresh();
+		delete items['cursorAuth/accessToken'];
+		await session.refresh(true);
+		items['cursorAuth/accessToken'] = 'cursor-safe-storage:v1:first';
+		await session.refresh(true);
+		expect(decryptToken).toHaveBeenCalledTimes(2);
+	});
+
+	it('forgets a decrypted session at once and decrypts it again on the next read', async () => {
+		const token = jwt(NOW / 1000 + 3600);
+		const decryptToken = vi.fn(() => Promise.resolve(token));
+		const { session } = disk({ 'cursorAuth/accessToken': 'cursor-safe-storage:v1:first' }, STORAGE, decryptToken);
+		await session.refresh();
+		expect(session.current()?.token).toBe(token);
+
+		session.forget();
+		expect(session.current()).toBeNull();
+
+		await session.refresh();
+		expect(session.current()?.token).toBe(token);
+		expect(decryptToken).toHaveBeenCalledTimes(2);
+	});
+
+	it('ignores a load that was still running when the session was forgotten', async () => {
+		const token = jwt(NOW / 1000 + 3600);
+		let finishFirst: (value: string | null) => void = () => {};
+		const decryptToken = vi
+			.fn<() => Promise<string | null>>()
+			.mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
+			.mockResolvedValue(token);
+		const { session } = disk({ 'cursorAuth/accessToken': 'cursor-safe-storage:v1:first' }, STORAGE, decryptToken);
+		const stale = session.refresh();
+		await vi.waitFor(() => expect(decryptToken).toHaveBeenCalledTimes(1));
+
+		session.forget();
+		await session.refresh();
+		finishFirst(null);
+		await stale;
+		expect(session.current()?.token).toBe(token);
+		expect(session.tokenEncrypted()).toBe(false);
+	});
+
+	it('joins the newer load after a forgotten one finishes first', async () => {
+		const token = jwt(NOW / 1000 + 3600);
+		const finish: ((value: string | null) => void)[] = [];
+		const decryptToken = vi.fn(() => new Promise<string | null>((resolve) => finish.push(resolve)));
+		const { session } = disk({ 'cursorAuth/accessToken': 'cursor-safe-storage:v1:first' }, STORAGE, decryptToken);
+		const stale = session.refresh();
+		await vi.waitFor(() => expect(finish).toHaveLength(1));
+		session.forget();
+		const newer = session.refresh();
+		await vi.waitFor(() => expect(finish).toHaveLength(2));
+
+		finish[0](null);
+		await stale;
+		const joined = session.refresh();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(decryptToken).toHaveBeenCalledTimes(2);
+
+		finish[1](token);
+		await Promise.all([newer, joined]);
+		expect(session.current()?.token).toBe(token);
+	});
+
+	it('treats a decrypted but expired token as signed out, not as locked', async () => {
+		const { session } = disk({ 'cursorAuth/accessToken': 'cursor-safe-storage:v1:old' }, STORAGE, () =>
+			Promise.resolve(jwt(NOW / 1000 - 10))
+		);
+		await session.refresh();
+		expect(session.current()).toBeNull();
+		expect(session.tokenEncrypted()).toBe(false);
+	});
+
 	it('keeps the encrypted status when the decryptor rejects', async () => {
 		const { session } = disk({ 'cursorAuth/accessToken': 'cursor-safe-storage:v1:encrypted' }, STORAGE, () =>
 			Promise.reject(new Error('keyring'))
@@ -215,6 +311,32 @@ describe('CursorSession with a blocked vscode.cursor API', () => {
 		expect(credentials).not.toHaveBeenCalled();
 		expect(JSON.stringify(send.mock.calls)).not.toContain('cursor-safe-storage:');
 		expect(readItem.mock.calls.length > 0).toBe(enabled);
+	});
+
+	it('retries the keyring as soon as the user reconnects the provider', async () => {
+		const decryptToken = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
+		const { session: diskSession } = disk({ 'cursorAuth/accessToken': 'cursor-safe-storage:v1:locked' }, STORAGE, decryptToken);
+		const session = new CursorSession(
+			{ getCursorAuthToken: blocked, getAllRequestHeadersExceptAccessToken: blocked },
+			diskSession
+		);
+		const send = vi.fn(() => true);
+		const bridge = new CursorBridge({ session, isEnabled: () => true });
+		bridge.attach(Object.assign(new EventEmitter(), { send, connected: true }) as never);
+		const requestStatus = async (id: string) => {
+			bridge.handle({ channel: 'ungate.cursor-bridge', kind: 'status', id });
+			await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ id })));
+		};
+
+		await requestStatus('locked');
+		decryptToken.mockResolvedValue(jwt(NOW / 1000 + 3600));
+		await requestStatus('throttled');
+		expect(bridge.status()).toMatchObject({ reason: 'token_encrypted' });
+
+		bridge.disconnectProvider();
+		await requestStatus('reconnected');
+		expect(bridge.status()).toMatchObject({ connected: true, reason: 'ok' });
+		expect(decryptToken).toHaveBeenCalledTimes(2);
 	});
 
 	it('reports signed out when neither source has a token', async () => {

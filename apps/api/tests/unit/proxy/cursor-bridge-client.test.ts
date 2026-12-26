@@ -54,12 +54,26 @@ describe('CursorBridgeClient', () => {
 			const transport = new FakeTransport(({ id }, emit) => {
 				setTimeout(
 					() => emit({ id, kind: 'status', status: { available: true, connected: true, reason: 'ok', membershipType: null } }),
-					6_100
+					8_100
 				);
 			});
 			const status = new CursorBridgeClient(transport).status();
-			await vi.advanceTimersByTimeAsync(6_100);
+			await vi.advanceTimersByTimeAsync(8_100);
 			await expect(status).resolves.toMatchObject({ connected: true, reason: 'ok' });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('leaves room for keyring recovery on top of the model request', async () => {
+		vi.useFakeTimers();
+		try {
+			const transport = new FakeTransport(({ id }, emit) => {
+				setTimeout(() => emit({ id, kind: 'models', models: [], error: null }), 23_000);
+			});
+			const models = new CursorBridgeClient(transport).listModels();
+			await vi.advanceTimersByTimeAsync(23_000);
+			await expect(models).resolves.toEqual({ models: [], error: null });
 		} finally {
 			vi.useRealTimers();
 		}

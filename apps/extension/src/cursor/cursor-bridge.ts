@@ -104,8 +104,14 @@ export class CursorBridge {
 		return this.child !== null;
 	}
 
-	/** Cancels every in-flight invocation, e.g. when the user disconnects. */
-	cancelAll(): void {
+	/** The user turned the provider off: stops its requests and forgets the session, so reconnecting reads it afresh. */
+	disconnectProvider(): void {
+		this.cancelAll();
+		this.options.session.forget();
+	}
+
+	/** Cancels every in-flight invocation. */
+	private cancelAll(): void {
 		for (const controller of this.active.values()) controller.abort();
 		this.active.clear();
 	}

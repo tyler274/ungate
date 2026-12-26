@@ -1,6 +1,7 @@
 // Live smoke test (not part of CI): builds credentials from Cursor's on-disk session and lists
 // models. From apps/extension:
-//   CURSOR_LIVE=1 node_modules/.bin/vitest run tests/live/disk-session-smoke.test.ts
+//   CURSOR_LIVE=1 node_modules/.bin/vitest run --dir tests/live
+// Set CURSOR_MODEL as well to run inference; it fails while the billing guard blocks Cursor inference.
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -8,49 +9,65 @@ import { describe, expect, it } from 'vitest';
 
 import { CursorDiskSession } from '../../src/cursor/cursor-disk-session';
 import { CursorSession } from '../../src/cursor/cursor-session';
+import { CursorTokenDecryptor } from '../../src/cursor/cursor-token-decryptor';
 import { CursorModels } from '../../src/cursor/models';
 import { CursorInference } from '../../src/cursor/run-inference';
 import { StateDbItemReader } from '../../src/cursor/state-db-item-reader';
 
 const dir = path.join(os.homedir(), '.config/Cursor/User/globalStorage');
 
+async function signIn(): Promise<CursorSession> {
+	const readItem = StateDbItemReader.create();
+	expect(readItem).not.toBeNull();
+	const decryptor = new CursorTokenDecryptor();
+	const disk = new CursorDiskSession({
+		stateDbPath: path.join(dir, 'state.vscdb'),
+		storageJsonPath: path.join(dir, 'storage.json'),
+		cursorVersion: process.env.CURSOR_VERSION ?? '3.29.9',
+		decryptToken: (value) => decryptor.decrypt(value),
+		readItem: readItem!
+	});
+	const session = new CursorSession(undefined, disk);
+	const signedIn = await session.ensureSignedIn();
+	expect({ signedIn, tokenEncrypted: session.tokenEncrypted() }).toEqual({ signedIn: true, tokenEncrypted: false });
+
+	return session;
+}
+
 describe.runIf(process.env.CURSOR_LIVE === '1')('live Cursor disk session', () => {
 	it('lists models with disk credentials', async () => {
-		const readItem = StateDbItemReader.create();
-		expect(readItem).not.toBeNull();
-		const disk = new CursorDiskSession({
-			stateDbPath: path.join(dir, 'state.vscdb'),
-			storageJsonPath: path.join(dir, 'storage.json'),
-			cursorVersion: process.env.CURSOR_VERSION ?? '3.29.9',
-			readItem: readItem!
-		});
-		const session = new CursorSession(undefined, disk);
-		const signedIn = await session.ensureSignedIn();
-		expect(signedIn).toBe(true);
+		const session = await signIn();
 		const creds = session.credentials();
 		expect(creds).not.toBeNull();
 		const models = await CursorModels.fetchUsable(creds!);
 		console.log(`membership=${session.membershipType()} models=${models.length}`);
 		console.log(models.filter((m) => m.id.includes('grok')).map((m) => `${m.id} thinking=${m.thinking} tools=${m.toolMode}`));
 		expect(models.length).toBeGreaterThan(0);
+	}, 30_000);
 
-		const modelId = process.env.CURSOR_MODEL ?? 'grok-4.7-medium';
-		let text = '';
-		let end: unknown;
-		for await (const event of CursorInference.run({
-			request: {
-				modelId,
-				messages: [{ role: 'INFERENCE_MESSAGE_ROLE_USER', text: 'Reply with exactly: PONG' }],
-				tools: []
-			},
-			credentials: () => session.credentials(),
-			refresh: () => session.refresh(),
-			signal: new AbortController().signal
-		})) {
-			if (event.kind === 'text') text += event.text;
-			if (event.kind === 'end') end = event;
-		}
-		console.log(`inference model=${modelId} text=${JSON.stringify(text.slice(0, 80))} end=${JSON.stringify(end)}`);
-		expect(text).toContain('PONG');
-	}, 90_000);
+	it.runIf(process.env.CURSOR_MODEL)(
+		'runs inference with disk credentials',
+		async () => {
+			const session = await signIn();
+			const modelId = process.env.CURSOR_MODEL!;
+			let text = '';
+			let end: unknown;
+			for await (const event of CursorInference.run({
+				request: {
+					modelId,
+					messages: [{ role: 'INFERENCE_MESSAGE_ROLE_USER', text: 'Reply with exactly: PONG' }],
+					tools: []
+				},
+				credentials: () => session.credentials(),
+				refresh: () => session.refresh(),
+				signal: new AbortController().signal
+			})) {
+				if (event.kind === 'text') text += event.text;
+				if (event.kind === 'end') end = event;
+			}
+			console.log(`inference model=${modelId} text=${JSON.stringify(text.slice(0, 80))} end=${JSON.stringify(end)}`);
+			expect(text).toContain('PONG');
+		},
+		90_000
+	);
 });

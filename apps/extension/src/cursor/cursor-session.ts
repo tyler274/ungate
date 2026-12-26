@@ -117,6 +117,11 @@ export class CursorSession {
 		await this.disk?.refresh(true);
 	}
 
+	/** Drops the session read from disk, including a cached failure to unlock it. */
+	forget(): void {
+		this.disk?.forget();
+	}
+
 	private hasCursorApi(): boolean {
 		return (
 			this.apiUsable &&

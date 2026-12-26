@@ -40,6 +40,7 @@ interface ExtensionControllerInternals {
 	bootstrapRuntime(): Promise<void>;
 	syncFromRuntimeState(): Promise<void>;
 	startApiAsLeaderIfNeeded(runtimeState: RuntimeState): void;
+	setCursorProviderByUser(enabled: boolean): Promise<void>;
 }
 
 const createOutputChannelMock = vi.fn(() => {
@@ -131,6 +132,7 @@ vi.mock('src/runtime-state', async () => {
 			isApiPortHealthy: (port: number) => isApiPortHealthyMock(port),
 			resetApiForRestart: () => resetApiForRestartMock(),
 			read: runtimeReadMock,
+			mutate: (change: (state: RuntimeState) => RuntimeState) => Promise.resolve(change(runtimeReadMock())),
 			hasLiveClients: runtimeHasLiveClientsMock,
 			getLiveClientIds: runtimeGetLiveClientIdsMock,
 			touchClient: runtimeTouchClientMock,
@@ -513,11 +515,13 @@ describe('ExtensionController', () => {
 		const socket = { connected: true, close: vi.fn() };
 		bridgeSocketConnectMock.mockResolvedValueOnce(socket);
 		const attach = vi.fn();
-		Object.assign(controller as object, { cursorBridge: { attach, cancelAll: vi.fn() } });
+		const disconnectProvider = vi.fn();
+		Object.assign(controller as object, { cursorBridge: { attach, disconnectProvider } });
 
 		await getInternals(controller).syncFromRuntimeState();
 		await getInternals(controller).syncFromRuntimeState();
 
+		expect(disconnectProvider).toHaveBeenCalled();
 		expect(bridgeSocketConnectMock).toHaveBeenCalledTimes(1);
 		expect(bridgeSocketConnectMock.mock.calls[0][0]).toMatch(/\.ungate\/cursor-bridge-47821\.sock$/);
 		expect(attach).toHaveBeenCalledWith(socket);
@@ -526,6 +530,45 @@ describe('ExtensionController', () => {
 		await getInternals(controller).syncFromRuntimeState();
 		expect(socket.close).toHaveBeenCalledTimes(1);
 		expect(apiServer.start).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ enabled: false, disconnects: 1 },
+		{ enabled: true, disconnects: 0 }
+	])(
+		'drops the cursor session only when the user turns the provider off (enabled=$enabled)',
+		async ({ enabled, disconnects }) => {
+			const { controller } = createController('window-a');
+			const runtimeState = createRuntimeState(['window-a']);
+			runtimeState.cursorProvider.enabled = !enabled;
+			runtimeReadMock.mockReturnValue(runtimeState);
+			const disconnectProvider = vi.fn();
+			Object.assign(controller as object, { cursorBridge: { disconnectProvider } });
+
+			await getInternals(controller).setCursorProviderByUser(enabled);
+
+			expect(runtimeState.cursorProvider.enabled).toBe(enabled);
+			expect(disconnectProvider).toHaveBeenCalledTimes(disconnects);
+		}
+	);
+
+	it('keeps the cursor session of an enabled provider across syncs', async () => {
+		const { controller, apiServer, dashboard } = createController('window-a');
+		const runtimeState = createRuntimeState(['window-a'], 47821);
+		runtimeState.cursorProvider.enabled = true;
+		runtimeReadMock.mockReturnValue(runtimeState);
+		runtimeGetLiveClientIdsMock.mockReturnValue(['window-a']);
+		runtimeTouchClientMock.mockResolvedValue(runtimeState);
+		runtimeGetLeaderWindowIdMock.mockReturnValue('window-a');
+		apiServer.spawnedApi.mockReturnValue(true);
+		const disconnectProvider = vi.fn();
+		Object.assign(controller as object, { cursorBridge: { disconnectProvider } });
+
+		await getInternals(controller).syncFromRuntimeState();
+		await getInternals(controller).syncFromRuntimeState();
+
+		expect(dashboard.sendCursorProviderState).toHaveBeenCalledWith(true);
+		expect(disconnectProvider).not.toHaveBeenCalled();
 	});
 
 	it('keeps the ipc bridge of an api it spawned', async () => {
