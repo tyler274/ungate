@@ -17,10 +17,7 @@ const KEYS = {
 	privacy: 'cursorai/donotchange/privacyMode'
 } as const;
 
-/**
- * Cursor 3.29+ wraps persisted tokens in Electron `safeStorage`. The key lives in the OS keychain,
- * reachable only from Cursor's main process, so such a value is never usable as a bearer token.
- */
+/** Cursor 3.29+ wraps persisted tokens in Electron safeStorage; ciphertext is never a bearer token. */
 const ENCRYPTED_PREFIX = 'cursor-safe-storage:';
 const SNAPSHOT_TTL_MS = 30_000;
 const EXPIRY_SKEW_MS = 60_000;
@@ -39,15 +36,20 @@ export interface CursorDiskSessionOptions {
 	storageJsonPath: string;
 	cursorVersion: string;
 	readItem: (dbPath: string, key: string) => Promise<string | null>;
+	decryptToken?: (value: string) => Promise<string | null>;
 	now?: () => number;
 	readFile?: (filePath: string) => string;
 }
 
 export class CursorDiskSession {
 	private snapshot: CursorDiskSnapshot | null = null;
-	private readAt = 0;
+	private readAt: number | null = null;
 	private inFlight: Promise<void> | null = null;
 	private encrypted = false;
+	/** Last successful decryption, so an unchanged stored token does not query the keyring again. */
+	private decrypted: { stored: string; token: string } | null = null;
+	/** Bumped by `forget`; a load started before it must not write its result. */
+	private generation = 0;
 	private readonly sessionId = createHash('sha256').update(randomUUID()).digest('hex').slice(0, 32);
 	private readonly now: () => number;
 	private readonly readFile: (filePath: string) => string;
@@ -74,11 +76,24 @@ export class CursorDiskSession {
 
 	/** Re-reads the files when the snapshot is stale (or always when `force`). Never throws. */
 	async refresh(force = false): Promise<void> {
-		if (!force && this.snapshot && this.now() - this.readAt < SNAPSHOT_TTL_MS) return;
-		this.inFlight ??= this.load().finally(() => {
-			this.inFlight = null;
-		});
+		if (!force && this.readAt !== null && this.now() - this.readAt < SNAPSHOT_TTL_MS) return;
+		if (!this.inFlight) {
+			const load = this.load(this.generation).finally(() => {
+				if (this.inFlight === load) this.inFlight = null;
+			});
+			this.inFlight = load;
+		}
 		await this.inFlight;
+	}
+
+	/** Drops everything read so far, so the next `refresh` reads the files and the keyring again. */
+	forget(): void {
+		this.generation++;
+		this.inFlight = null;
+		this.snapshot = null;
+		this.readAt = null;
+		this.encrypted = false;
+		this.decrypted = null;
 	}
 
 	headers(snap: CursorDiskSnapshot, requestId: string): Record<string, string> {
@@ -116,19 +131,32 @@ export class CursorDiskSession {
 		}
 	}
 
-	private async load(): Promise<void> {
+	private async decrypt(stored: string): Promise<string | null> {
+		if (this.decrypted?.stored === stored) return this.decrypted.token;
+
+		const token = await this.options.decryptToken?.(stored).catch(() => null);
+
+		return token ?? null;
+	}
+
+	private async load(generation: number): Promise<void> {
 		try {
 			const read = (key: string) => this.options.readItem(this.options.stateDbPath, key).catch(() => null);
-			const [token, membership, backendUrl, privacy] = await Promise.all([
+			const [storedToken, membership, backendUrl, privacy] = await Promise.all([
 				read(KEYS.token),
 				read(KEYS.membership),
 				read(KEYS.backendUrl),
 				read(KEYS.privacy)
 			]);
 			const ids = this.machineIds();
+			const storedEncrypted = storedToken?.startsWith(ENCRYPTED_PREFIX) ?? false;
+			let token = storedToken;
+			if (storedToken && storedEncrypted) token = await this.decrypt(storedToken);
+			if (generation !== this.generation) return;
 			this.readAt = this.now();
-			this.encrypted = token?.startsWith(ENCRYPTED_PREFIX) ?? false;
-			if (!token || this.encrypted || !ids) {
+			this.encrypted = storedEncrypted && !token;
+			this.decrypted = storedToken && storedEncrypted && token ? { stored: storedToken, token } : null;
+			if (!token || !ids) {
 				this.snapshot = null;
 
 				return;
@@ -142,6 +170,7 @@ export class CursorDiskSession {
 				macMachineId: ids.macMachineId
 			};
 		} catch {
+			if (generation !== this.generation) return;
 			this.snapshot = null;
 			this.encrypted = false;
 		}

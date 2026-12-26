@@ -257,6 +257,23 @@ describe('Cursor inference behind the billing block', () => {
 		expect(runs).toHaveLength(1);
 	});
 
+	it('cancels the running invocation when the user turns the provider off', async () => {
+		script = async (run) => {
+			await handshake(run);
+			run.send(text('partial'));
+		};
+		const { bridge, events, ended } = start();
+		await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ kind: 'text' }));
+		bridge.disconnectProvider();
+		await ended();
+
+		expect(events.at(-1)).toMatchObject({ error: { kind: 'cancelled' } });
+		const invoked = await runs[0].next('invokeModel');
+		const cancelled = await runs[0].next('cancelInvocation');
+		const { invocationId } = invoked.invokeModel as { invocationId: string };
+		expect(cancelled).toEqual({ cancelInvocation: { invocationId } });
+	});
+
 	it('reports a stream that closes before the invocation ends', async () => {
 		script = async (run) => {
 			await handshake(run);

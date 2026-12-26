@@ -1,6 +1,6 @@
 ---
 name: ungate-extension
-description: Rules and platform limits for the Ungate Cursor extension in apps/extension. Use before reading, changing, debugging or testing code in apps/extension - cloudflared and ngrok tunnels, hostname screening, several Cursor windows and runtime state, Cursor API limits and minimum version, native binary downloads.
+description: Rules and platform limits for the Ungate Cursor extension in apps/extension. Use before reading, changing, debugging or testing code in apps/extension - cloudflared and ngrok tunnels, hostname screening, several Cursor windows and runtime state, Cursor API limits and minimum version, Cursor session and Linux keyring, native binary downloads.
 ---
 
 # apps/extension — VS Code extension
@@ -15,6 +15,15 @@ Minimum Cursor is 3.7: VS Code Extension API 1.105.1, extension host on Node 22.
 
 - Writing to Cursor's `state.vscdb` has no effect: Cursor does not re-read it. The key fix uses the `aiSettings.usingOpenAIKey.toggle` command instead.
 - No command lets an extension set the OpenAI Base URL or the API key. Auto tunnel copies the URL and the user pastes it.
+
+## Cursor session on Linux
+
+Cursor encrypts its stored token with Electron `safeStorage`. `CursorKeyringPassword` reads the key from the desktop keyring.
+
+- Secret Service: the entry is `application=Cursor`, from `name` in Cursor's `package.json`, not `applicationName` in `product.json`. The match is case-sensitive.
+- KWallet: Electron 43 `safeStorage.encryptString` keeps Chromium's names, folder `Chromium Keys` and entry `Chromium Safe Storage`. Check them again when Cursor moves to a new Electron major.
+- Keyring reads run in the background and must not open a password prompt. Use `secret-tool search` without `--unlock`, not `lookup`, and call `kwallet-query` only when `isOpen` returns true.
+- A failed read is cached for 30 s. Turning the provider off must call `CursorBridge.disconnectProvider()`, which drops the cached session, so that reconnecting reads the keyring at once.
 
 ## Several windows
 

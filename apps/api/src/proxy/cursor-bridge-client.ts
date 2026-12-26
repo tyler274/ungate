@@ -14,8 +14,10 @@ import {
 import { SocketBridgeTransport, type BridgeTransport } from './cursor-bridge-transport';
 import { ProcessBridgeTransport } from './process-bridge-transport';
 
-const STATUS_TIMEOUT_MS = 3_000;
-const MODELS_TIMEOUT_MS = 20_000;
+// Session recovery can wait 8 s for the desktop keyring: four steps bounded to 2 s each.
+const STATUS_TIMEOUT_MS = 10_000;
+/** Session recovery plus the extension's 15 s model request. */
+const MODELS_TIMEOUT_MS = 30_000;
 /** No event at all (not even `ready`) for this long ends the invocation. */
 const IDLE_TIMEOUT_MS = 120_000;
 

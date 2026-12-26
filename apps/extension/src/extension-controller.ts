@@ -22,6 +22,7 @@ import { BridgeSocketConnector } from './cursor/bridge-socket-connector';
 import { CursorBridge } from './cursor/cursor-bridge';
 import { CursorDiskSession } from './cursor/cursor-disk-session';
 import { CursorSession } from './cursor/cursor-session';
+import { CursorTokenDecryptor } from './cursor/cursor-token-decryptor';
 import { StateDbItemReader } from './cursor/state-db-item-reader';
 import { Dashboard, type Msg } from './dashboard';
 import { extensionCommands } from './extension-commands';
@@ -257,11 +258,13 @@ export class ExtensionController {
 			return null;
 		}
 		const globalStorageDir = path.dirname(storageUri.fsPath);
+		const decryptor = new CursorTokenDecryptor();
 
 		return new CursorDiskSession({
 			stateDbPath: path.join(globalStorageDir, 'state.vscdb'),
 			storageJsonPath: path.join(globalStorageDir, 'storage.json'),
 			cursorVersion: this.cursorVersion(),
+			decryptToken: (value) => decryptor.decrypt(value),
 			readItem
 		});
 	}
@@ -559,7 +562,7 @@ export class ExtensionController {
 		}
 
 		if (!enabled) {
-			this.cursorBridge.cancelAll();
+			this.cursorBridge.disconnectProvider();
 		}
 
 		this.log(`[cursor] provider ${enabled ? 'connected' : 'disconnected'}`);
@@ -759,7 +762,7 @@ export class ExtensionController {
 		void this.sendTunnelConfig(runtimeState);
 		this.dashboard.sendCursorProviderState(runtimeState.cursorProvider.enabled);
 		if (!runtimeState.cursorProvider.enabled) {
-			this.cursorBridge?.cancelAll();
+			this.cursorBridge?.disconnectProvider();
 		}
 		this.updateStatusBar();
 	}

@@ -77,6 +77,7 @@ ESLint and Prettier configs live in `packages/dev-kit`. The pre-commit hook runs
 ## Testing
 
 - Tests live in `apps/api/tests/`, `apps/extension/tests/` and `apps/web/tests/`. API tests are split into `unit/` and `integration/`; extension and web tests are in `unit/`.
+- `apps/extension/tests/live/` is not part of `pnpm test` or CI. It reads the Cursor session of the Linux machine it runs on and lists models with it. Run it from `apps/extension` with `CURSOR_LIVE=1 node_modules/.bin/vitest run --dir tests/live` after changing how the session is read.
 - Run them with `pnpm test`. CI runs the same command on Node 22 and 24, and runs on pushes to your fork too, so you can see the result before opening a pull request. The API server is testable in isolation via `apps/api/dist/main.js` on a custom `PORT` and `DB_PATH`.
 - Changes in streaming code (`src/streaming/`, `src/proxy/responses-stream-mapper/`) should include tests for both `function_call` and `custom_tool_call` Codex variants.
 - Automated tests cover OAuth lifecycle and tunnel-manager behavior with mocks. End-to-end checks against real provider accounts and Cloudflare tunnels are performed manually.
